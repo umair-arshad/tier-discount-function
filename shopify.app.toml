@@ -57,5 +57,15 @@ type = "metaobject_reference<$app:discount>"
 access.admin = "merchant_read_write"
 access.storefront = "none"
 
+# Discount function configuration metafield (namespace $app, key
+# function-configuration). Without this definition, saving a discount
+# fails with "Access to this namespace and key on Metafields for this
+# resource type is not allowed."
+[discount.metafields.app.function-configuration]
+name = "Function configuration"
+description = "Tier, group and combined-code settings for the Tier Discount Function"
+type = "json"
+access.admin = "merchant_read_write"
+
 [sidekick]
 extensions_summary = "Read discount entries stored in the app"

@@ -7,12 +7,27 @@
 // classes include SHIPPING is treated as the combined code discount and
 // gets free shipping, matching the cart-lines fallback.
 
+function isOurConfigShape(cfg) {
+  if (!cfg || typeof cfg !== "object") return false;
+  // Ignore the template settings UI shape ({cartLinePercentage, ...});
+  // only our config shape counts, everything else uses the fallback.
+  return (
+    typeof cfg.mode === "string" ||
+    Array.isArray(cfg.tiers) ||
+    Array.isArray(cfg.groupDiscounts) ||
+    (cfg.combined && typeof cfg.combined === "object")
+  );
+}
+
 function parseConfig(input) {
   try {
     const mf = input?.discount?.metafield;
     if (mf) {
-      if (mf.jsonValue && typeof mf.jsonValue === "object") return mf.jsonValue;
-      if (typeof mf.value === "string" && mf.value) return JSON.parse(mf.value);
+      if (isOurConfigShape(mf.jsonValue)) return mf.jsonValue;
+      if (typeof mf.value === "string" && mf.value) {
+        const parsed = JSON.parse(mf.value);
+        if (isOurConfigShape(parsed)) return parsed;
+      }
     }
   } catch {
     // fall through to the class-based fallback

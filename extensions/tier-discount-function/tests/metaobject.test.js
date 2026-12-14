@@ -91,6 +91,17 @@ describe("cart lines — existing behaviour unchanged", () => {
     expect(candidates(result)[0].value).toEqual({ percentage: { value: 15 } });
   });
 
+  test("template settings-UI config shape -> starter defaults apply", () => {
+    const templateConfig = {
+      cartLinePercentage: 20,
+      orderPercentage: 0,
+      deliveryPercentage: 0,
+      collectionIds: [],
+    };
+    const result = cartLinesDiscountsGenerateRun(input({ lines: [line({ id: "1" })], config: templateConfig }));
+    expect(candidates(result)[0].value).toEqual({ percentage: { value: 15 } });
+  });
+
   test("ineligible product -> no discount", () => {
     const result = cartLinesDiscountsGenerateRun(input({ lines: [line({ id: "1", eligible: false })] }));
     expect(result).toEqual({ operations: [] });

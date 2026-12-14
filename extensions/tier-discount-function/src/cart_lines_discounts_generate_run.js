@@ -46,13 +46,30 @@ const DEFAULT_COMBINED_CONFIG = {
   combined: { percent: 10, freeShipping: true, message: "Save 10% + free shipping" },
 };
 
+function isOurConfigShape(cfg) {
+  if (!cfg || typeof cfg !== "object") return false;
+  // The template settings UI writes {cartLinePercentage, orderPercentage,
+  // deliveryPercentage, collectionIds} — a different shape. Anything that
+  // does not look like our config is treated as "no config" so the
+  // starter defaults apply instead of silently returning no discount.
+  return (
+    typeof cfg.mode === "string" ||
+    Array.isArray(cfg.tiers) ||
+    Array.isArray(cfg.groupDiscounts) ||
+    (cfg.combined && typeof cfg.combined === "object")
+  );
+}
+
 function parseConfig(input) {
   try {
     const mf = input?.discount?.metafield;
     if (mf) {
       // 2026-07 API: jsonValue is already parsed. Older templates: value is a JSON string.
-      if (mf.jsonValue && typeof mf.jsonValue === "object") return mf.jsonValue;
-      if (typeof mf.value === "string" && mf.value) return JSON.parse(mf.value);
+      if (isOurConfigShape(mf.jsonValue)) return mf.jsonValue;
+      if (typeof mf.value === "string" && mf.value) {
+        const parsed = JSON.parse(mf.value);
+        if (isOurConfigShape(parsed)) return parsed;
+      }
     }
   } catch {
     // fall through to defaults
