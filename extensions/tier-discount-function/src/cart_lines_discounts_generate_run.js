@@ -10,6 +10,10 @@
 // customerGroupTags):
 //   eligibilityMode: "all" | "products" | "collections" | "tag"
 //   eligibleProductIds / eligibleCollectionIds / eligibleProductTag(s)
+//   tierCountingMode: "cart" | "per_product"
+//     cart        -> count ALL eligible items in the cart (mix-and-match)
+//     per_product -> count each product separately (variants of the same
+//                    product add up); each product earns its own tier
 //   tiers: [{minQty, percent}] — thresholds and percentages configurable
 //   groupDiscounts: [{tag, percent, message}] — Consultant / Team Leader
 //   combined: {discountType: "percentage"|"fixed_amount", percent,
@@ -28,8 +32,13 @@
 //       minimum_amount      -> line subtotal (price x qty) must reach it
 //       code                -> used as the discount message when set
 //   - Group discount wins over tiered. Never stack them.
-//   - Tiered: count ALL eligible items in the cart (mix-and-match),
-//     find the best tier reached, apply that % to every eligible line.
+//   - Tiered (cart mode): count ALL eligible items in the cart
+//     (mix-and-match), find the best tier reached, apply that % to
+//     every eligible line.
+//   - Tiered (per_product mode): count each product's quantity
+//     separately (all variants/lines of the same product add up),
+//     find that product's tier, apply it to that product's lines only.
+//     Different products can be on different tiers in the same cart.
 //   - Combined: apply combined.percent to every eligible line.
 //   - Missing config metafield (discount created in Admin UI) -> fall back
 //     to the starter defaults below instead of silently doing nothing.
@@ -40,6 +49,7 @@
 
 const DEFAULT_AUTOMATIC_CONFIG = {
   mode: "automatic",
+  tierCountingMode: "cart",
   eligibilityMode: "tag",
   eligibleProductIds: [],
   eligibleCollectionIds: [],
@@ -114,6 +124,7 @@ function normalizeConfig(cfg) {
     config.eligibilityMode =
       ids.length > 0 ? "products" : collections.length > 0 ? "collections" : tags.length > 0 ? "tag" : "all";
   }
+  config.tierCountingMode = config.tierCountingMode === "per_product" ? "per_product" : "cart";
   return config;
 }
 
@@ -234,10 +245,10 @@ function getGroupPercent(input, config) {
   return best;
 }
 
-function getTierPercent(totalQty, config) {
+function getTierPercent(totalQty, config, perProduct = false) {
   // Thresholds and percentages are merchant-configurable. Clean the
   // ladder, keep the best percent per threshold, then apply the highest
-  // threshold the cart has reached.
+  // threshold the counted quantity has reached.
   const byThreshold = new Map();
   for (const t of Array.isArray(config.tiers) ? config.tiers : []) {
     const minQty = Math.floor(Number(t?.minQty));
@@ -252,7 +263,42 @@ function getTierPercent(totalQty, config) {
     .sort((a, b) => b.minQty - a.minQty); // highest threshold first
   const hit = tiers.find((t) => totalQty >= t.minQty);
   if (!hit) return null;
-  return { percent: hit.percent, message: `Buy ${hit.minQty}+, save ${hit.percent}%` };
+  return {
+    percent: hit.percent,
+    minQty: hit.minQty,
+    message: perProduct
+      ? `Buy ${hit.minQty}+ of this product, save ${hit.percent}%`
+      : `Buy ${hit.minQty}+, save ${hit.percent}%`,
+  };
+}
+
+function getPerProductTierCandidates(eligible, config) {
+  // Count quantity per product (variants/lines of the same product add
+  // up), then group lines by the tier percent their product earned so
+  // each percent becomes one candidate.
+  const qtyByProduct = new Map();
+  for (const line of eligible) {
+    const productId = line?.merchandise?.product?.id;
+    if (!productId) continue;
+    qtyByProduct.set(productId, (qtyByProduct.get(productId) || 0) + (Number(line.quantity) || 0));
+  }
+  const linesByTier = new Map();
+  for (const line of eligible) {
+    const productId = line?.merchandise?.product?.id;
+    if (!productId) continue;
+    const tier = getTierPercent(qtyByProduct.get(productId) || 0, config, true);
+    if (!tier) continue;
+    const key = `${tier.minQty}:${tier.percent}`;
+    if (!linesByTier.has(key)) linesByTier.set(key, { tier, lines: [] });
+    linesByTier.get(key).lines.push(line);
+  }
+  return [...linesByTier.values()]
+    .sort((a, b) => a.tier.minQty - b.tier.minQty)
+    .map(({ tier, lines }) => ({
+      message: tier.message,
+      targets: lines.map((line) => ({ cartLine: { id: line.id } })),
+      value: { percentage: { value: tier.percent } },
+    }));
 }
 
 export function cartLinesDiscountsGenerateRun(input) {
@@ -298,17 +344,25 @@ export function cartLinesDiscountsGenerateRun(input) {
 
     const eligible = lines.filter((line) => !metaLineIds.has(line.id) && isEligible(line, config));
     if (eligible.length > 0) {
-      let result = getGroupPercent(input, config);
-      if (!result) {
-        const totalQty = eligible.reduce((sum, l) => sum + (Number(l.quantity) || 0), 0);
-        result = getTierPercent(totalQty, config);
-      }
-      if (result) {
+      const group = getGroupPercent(input, config);
+      if (group) {
         candidates.push({
-          message: result.message,
+          message: group.message,
           targets: eligible.map((line) => ({ cartLine: { id: line.id } })),
-          value: { percentage: { value: result.percent } },
+          value: { percentage: { value: group.percent } },
         });
+      } else if (config.tierCountingMode === "per_product") {
+        candidates.push(...getPerProductTierCandidates(eligible, config));
+      } else {
+        const totalQty = eligible.reduce((sum, l) => sum + (Number(l.quantity) || 0), 0);
+        const result = getTierPercent(totalQty, config);
+        if (result) {
+          candidates.push({
+            message: result.message,
+            targets: eligible.map((line) => ({ cartLine: { id: line.id } })),
+            value: { percentage: { value: result.percent } },
+          });
+        }
       }
     }
   }

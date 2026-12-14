@@ -1,1 +1,55 @@
-{"combined":{"amount":"Amount off per item","fixedAmount":"Fixed amount off per item","note":"Free shipping is always included in combined mode. Percentages are capped at 90%.","percent":"% off eligible products","percentage":"Percentage off","title":"Combined code discount","type":"Product discount type"},"description":"Tiered, group and combined-code settings for the Tier Discount Function","discountClasses":{"product":"Product discount (always on)","shipping":"Shipping discount — turn on for the combined code (product discount + free shipping)"},"eligibility":{"all":"All products","collections":"Selected collections","mode":"Which products qualify","noneSelected":"Nothing selected yet — this discount will not apply to any product until you choose at least one.","pickCollections":"Choose collections","pickProducts":"Choose products","products":"Selected products","tag":"Products with a tag","tagLabel":"Product tag","title":"Eligible products"},"error":"Unable to update discount types. Please try again.","groups":{"consultantPercent":"Consultant % off","consultantTag":"Consultant customer tag","note":"Applies automatically at cart and checkout when the customer is signed in with the matching customer tag. Group pricing wins over tiered pricing and never stacks with it. Set a % to 0 to disable a group.","teamLeaderPercent":"Team Leader % off","teamLeaderTag":"Team Leader customer tag","title":"Exclusive group pricing"},"loading":"Loading...","mode":{"automatic":"Automatic discount: tiered quantity pricing, with Consultant / Team Leader group pricing winning over tiers. Group pricing applies automatically when the customer is signed in with the matching customer tag — no code needed.","combined":"Combined code discount: one code gives the product discount below plus free shipping. Create this discount with a code (for example SAVE10FREESHIP)."},"name":"Tier Discount settings","tiers":{"minQty":"Minimum eligible items","note":"Quantity counts all eligible items in the cart (mix and match). Set a row's % to 0 to disable that tier. A product with its own per-product discount JSON does not count toward the tier quantity and is never double-discounted.","percent":"% off","title":"Tiered quantity discounts"},"title":"Tier Discount Function settings"}
+{
+  "combined": {
+    "amount": "Amount off per item",
+    "fixedAmount": "Fixed amount off per item",
+    "note": "Free shipping is always included in combined mode. Percentages are capped at 90%.",
+    "percent": "% off eligible products",
+    "percentage": "Percentage off",
+    "title": "Combined code discount",
+    "type": "Product discount type"
+  },
+  "description": "Tiered, group and combined-code settings for the Tier Discount Function",
+  "discountClasses": {
+    "product": "Product discount (always on)",
+    "shipping": "Shipping discount — turn on for the combined code (product discount + free shipping)"
+  },
+  "eligibility": {
+    "all": "All products",
+    "collections": "Selected collections",
+    "mode": "Which products qualify",
+    "noneSelected": "Nothing selected yet — this discount will not apply to any product until you choose at least one.",
+    "pickCollections": "Choose collections",
+    "pickProducts": "Choose products",
+    "products": "Selected products",
+    "tag": "Products with a tag",
+    "tagLabel": "Product tag",
+    "title": "Eligible products"
+  },
+  "error": "Unable to update discount types. Please try again.",
+  "groups": {
+    "consultantPercent": "Consultant % off",
+    "consultantTag": "Consultant customer tag",
+    "note": "Applies automatically at cart and checkout when the customer is signed in with the matching customer tag. Group pricing wins over tiered pricing and never stacks with it. Set a % to 0 to disable a group.",
+    "teamLeaderPercent": "Team Leader % off",
+    "teamLeaderTag": "Team Leader customer tag",
+    "title": "Exclusive group pricing"
+  },
+  "loading": "Loading...",
+  "mode": {
+    "automatic": "Automatic discount: tiered quantity pricing, with Consultant / Team Leader group pricing winning over tiers. Group pricing applies automatically when the customer is signed in with the matching customer tag — no code needed.",
+    "combined": "Combined code discount: one code gives the product discount below plus free shipping. Create this discount with a code (for example SAVE10FREESHIP)."
+  },
+  "name": "Tier Discount settings",
+  "tiers": {
+    "minQty": "Minimum eligible items",
+    "note": "Set a row's % to 0 to disable that tier. A product with its own per-product discount JSON does not count toward the tier quantity and is never double-discounted.",
+    "percent": "% off",
+    "title": "Tiered quantity discounts",
+    "countingMode": "How quantity is counted",
+    "countingCart": "Total eligible items in cart (mix and match)",
+    "countingPerProduct": "Per product (each product counted separately)",
+    "countingCartNote": "Example with tiers 1=10%, 3=15%, 4=20%: any 3 eligible items in the cart give 15% on all eligible items.",
+    "countingPerProductNote": "Example with tiers 1=10%, 3=15%, 4=20%: 3 of the same product give 15% on that product, 4 or more give 20%. Three different products stay at 10% each. Variants of the same product add up."
+  },
+  "title": "Tier Discount Function settings"
+}

@@ -17,7 +17,7 @@ const AUTOMATIC_CONFIG = {
   ],
 };
 
-function line({ id, qty = 1, price = "100.0", eligible = true, metaobject = null, tags = null, inCollection = false }) {
+function line({ id, qty = 1, price = "100.0", eligible = true, metaobject = null, tags = null, inCollection = false, productId = null }) {
   const productTags = tags ?? (eligible ? ["tiered-eligible"] : []);
   const queriedTags = [...new Set(["tiered-eligible", ...productTags])];
   return {
@@ -28,7 +28,7 @@ function line({ id, qty = 1, price = "100.0", eligible = true, metaobject = null
       __typename: "ProductVariant",
       id: `gid://shopify/ProductVariant/${id}`,
       product: {
-        id: `gid://shopify/Product/${id}`,
+        id: `gid://shopify/Product/${productId ?? id}`,
         hasTags: queriedTags.map((tag) => ({ tag, hasTag: productTags.includes(tag) })),
         inAnyCollection: inCollection,
         discountMetafield: metaobject
@@ -402,6 +402,165 @@ describe("cart lines — merchant-configurable requirement behaviours", () => {
       })
     );
     expect(candidates(result)[0].value).toEqual({ percentage: { value: 26 } });
+  });
+});
+
+describe("cart lines — per-product tier counting (Umair ladder 1=10%, 3=15%, 4=20%)", () => {
+  const LADDER = [
+    { minQty: 1, percent: 10 },
+    { minQty: 3, percent: 15 },
+    { minQty: 4, percent: 20 },
+  ];
+  const cartConfig = { ...AUTOMATIC_CONFIG, tierCountingMode: "cart", tiers: LADDER };
+  const perProductConfig = { ...AUTOMATIC_CONFIG, tierCountingMode: "per_product", tiers: LADDER };
+
+  test("cart mode: 3 different eligible products -> 15% on all", () => {
+    const result = cartLinesDiscountsGenerateRun(
+      input({ lines: [line({ id: "1" }), line({ id: "2" }), line({ id: "3" })], config: cartConfig })
+    );
+    expect(candidates(result)).toEqual([
+      {
+        message: "Buy 3+, save 15%",
+        targets: [{ cartLine: { id: "1" } }, { cartLine: { id: "2" } }, { cartLine: { id: "3" } }],
+        value: { percentage: { value: 15 } },
+      },
+    ]);
+  });
+
+  test("per-product: 3 different products -> 10% each (each product count is 1)", () => {
+    const result = cartLinesDiscountsGenerateRun(
+      input({ lines: [line({ id: "1" }), line({ id: "2" }), line({ id: "3" })], config: perProductConfig })
+    );
+    expect(candidates(result)).toEqual([
+      {
+        message: "Buy 1+ of this product, save 10%",
+        targets: [{ cartLine: { id: "1" } }, { cartLine: { id: "2" } }, { cartLine: { id: "3" } }],
+        value: { percentage: { value: 10 } },
+      },
+    ]);
+  });
+
+  test("per-product: 3 of the same product -> 15%", () => {
+    const result = cartLinesDiscountsGenerateRun(
+      input({ lines: [line({ id: "1", qty: 3 })], config: perProductConfig })
+    );
+    expect(candidates(result)[0].value).toEqual({ percentage: { value: 15 } });
+    expect(candidates(result)[0].message).toBe("Buy 3+ of this product, save 15%");
+  });
+
+  test("per-product: 4 of the same product -> 20%", () => {
+    const result = cartLinesDiscountsGenerateRun(
+      input({ lines: [line({ id: "1", qty: 4 })], config: perProductConfig })
+    );
+    expect(candidates(result)[0].value).toEqual({ percentage: { value: 20 } });
+  });
+
+  test("per-product: variants of the same product add up (2 + 1 -> 15%)", () => {
+    const result = cartLinesDiscountsGenerateRun(
+      input({
+        lines: [
+          line({ id: "1", qty: 2, productId: "A" }),
+          line({ id: "2", qty: 1, productId: "A" }),
+        ],
+        config: perProductConfig,
+      })
+    );
+    expect(candidates(result)).toEqual([
+      {
+        message: "Buy 3+ of this product, save 15%",
+        targets: [{ cartLine: { id: "1" } }, { cartLine: { id: "2" } }],
+        value: { percentage: { value: 15 } },
+      },
+    ]);
+  });
+
+  test("per-product: different products on different tiers in one cart", () => {
+    const result = cartLinesDiscountsGenerateRun(
+      input({
+        lines: [line({ id: "1", qty: 4 }), line({ id: "2", qty: 1 })],
+        config: perProductConfig,
+      })
+    );
+    const list = candidates(result);
+    expect(list).toHaveLength(2);
+    expect(list[0].targets).toEqual([{ cartLine: { id: "2" } }]);
+    expect(list[0].value).toEqual({ percentage: { value: 10 } });
+    expect(list[1].targets).toEqual([{ cartLine: { id: "1" } }]);
+    expect(list[1].value).toEqual({ percentage: { value: 20 } });
+  });
+
+  test("per-product: ineligible product does not lift another product's tier", () => {
+    const result = cartLinesDiscountsGenerateRun(
+      input({
+        lines: [line({ id: "1", qty: 2 }), line({ id: "2", qty: 5, eligible: false })],
+        config: perProductConfig,
+      })
+    );
+    expect(candidates(result)).toEqual([
+      {
+        message: "Buy 1+ of this product, save 10%",
+        targets: [{ cartLine: { id: "1" } }],
+        value: { percentage: { value: 10 } },
+      },
+    ]);
+  });
+
+  test("per-product: per-product JSON line stays out of the count", () => {
+    const result = cartLinesDiscountsGenerateRun(
+      input({
+        lines: [
+          line({ id: "1", qty: 2 }),
+          line({ id: "2", qty: 2, metaobject: { amount: "30", type: "percentage" } }),
+        ],
+        config: perProductConfig,
+      })
+    );
+    const list = candidates(result);
+    expect(list[0].value).toEqual({ percentage: { value: 30 } });
+    expect(list[1].targets).toEqual([{ cartLine: { id: "1" } }]);
+    expect(list[1].value).toEqual({ percentage: { value: 10 } });
+  });
+
+  test("per-product: group pricing still wins over tiers", () => {
+    const result = cartLinesDiscountsGenerateRun(
+      input({ lines: [line({ id: "1", qty: 4 })], config: perProductConfig, customerTags: ["consultant"] })
+    );
+    expect(candidates(result)[0].value).toEqual({ percentage: { value: 20 } });
+    expect(candidates(result)[0].message).toBe("Consultant pricing — 20% off");
+  });
+
+  test("missing tierCountingMode -> cart mode (existing behaviour)", () => {
+    const config = { ...AUTOMATIC_CONFIG, tiers: LADDER };
+    const result = cartLinesDiscountsGenerateRun(
+      input({ lines: [line({ id: "1" }), line({ id: "2" }), line({ id: "3" })], config })
+    );
+    expect(candidates(result)[0].value).toEqual({ percentage: { value: 15 } });
+    expect(candidates(result)[0].message).toBe("Buy 3+, save 15%");
+  });
+
+  test("settings-UI per-product config is honoured end to end", () => {
+    const uiConfig = {
+      eligibilityMode: "tag",
+      eligibleProductIds: [],
+      eligibleCollectionIds: [],
+      eligibleProductTag: "tiered-eligible",
+      eligibleProductTags: ["tiered-eligible"],
+      customerGroupTags: ["consultant", "team-leader"],
+      mode: "automatic",
+      tierCountingMode: "per_product",
+      tiers: LADDER,
+      groupDiscounts: [
+        { tag: "consultant", percent: 20, message: "Consultant pricing — 20% off" },
+        { tag: "team-leader", percent: 25, message: "Team Leader pricing — 25% off" },
+      ],
+    };
+    const result = cartLinesDiscountsGenerateRun(
+      input({ lines: [line({ id: "1", qty: 3 }), line({ id: "2", qty: 1 })], config: uiConfig })
+    );
+    const list = candidates(result);
+    expect(list).toHaveLength(2);
+    expect(list.find((c) => c.targets[0].cartLine.id === "1").value).toEqual({ percentage: { value: 15 } });
+    expect(list.find((c) => c.targets[0].cartLine.id === "2").value).toEqual({ percentage: { value: 10 } });
   });
 });
 

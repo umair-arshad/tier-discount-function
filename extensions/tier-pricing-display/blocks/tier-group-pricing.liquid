@@ -50,20 +50,24 @@
     {%- endif -%}
 
     <ul class="tier-group-pricing__tiers">
+      {%- assign tier_unit = 'eligible items' -%}
+      {%- if block.settings.tier_counting_mode == 'per_product' -%}
+        {%- assign tier_unit = 'of this product' -%}
+      {%- endif -%}
       {%- if block.settings.tier1_percent > 0 -%}
-        <li>Buy {{ block.settings.tier1_qty }}+ eligible items, save {{ block.settings.tier1_percent }}%</li>
+        <li>Buy {{ block.settings.tier1_qty }}+ {{ tier_unit }}, save {{ block.settings.tier1_percent }}%</li>
       {%- endif -%}
       {%- if block.settings.tier2_percent > 0 -%}
-        <li>Buy {{ block.settings.tier2_qty }}+ eligible items, save {{ block.settings.tier2_percent }}%</li>
+        <li>Buy {{ block.settings.tier2_qty }}+ {{ tier_unit }}, save {{ block.settings.tier2_percent }}%</li>
       {%- endif -%}
       {%- if block.settings.tier3_percent > 0 -%}
-        <li>Buy {{ block.settings.tier3_qty }}+ eligible items, save {{ block.settings.tier3_percent }}%</li>
+        <li>Buy {{ block.settings.tier3_qty }}+ {{ tier_unit }}, save {{ block.settings.tier3_percent }}%</li>
       {%- endif -%}
       {%- if block.settings.tier4_percent > 0 -%}
-        <li>Buy {{ block.settings.tier4_qty }}+ eligible items, save {{ block.settings.tier4_percent }}%</li>
+        <li>Buy {{ block.settings.tier4_qty }}+ {{ tier_unit }}, save {{ block.settings.tier4_percent }}%</li>
       {%- endif -%}
       {%- if block.settings.tier5_percent > 0 -%}
-        <li>Buy {{ block.settings.tier5_qty }}+ eligible items, save {{ block.settings.tier5_percent }}%</li>
+        <li>Buy {{ block.settings.tier5_qty }}+ {{ tier_unit }}, save {{ block.settings.tier5_percent }}%</li>
       {%- endif -%}
     </ul>
     <p class="tier-group-pricing__note">Discounts apply automatically in your cart — no code needed.</p>
@@ -97,6 +101,17 @@
     {
       "type": "header",
       "content": "Tiered discounts"
+    },
+    {
+      "type": "select",
+      "id": "tier_counting_mode",
+      "label": "How quantity is counted",
+      "options": [
+        { "value": "cart", "label": "Total eligible items in cart (mix and match)" },
+        { "value": "per_product", "label": "Per product (each product counted separately)" }
+      ],
+      "default": "cart",
+      "info": "Display wording only. Match the counting mode in the discount settings card."
     },
     { "type": "number", "id": "tier1_qty", "label": "Tier 1 minimum items", "default": 1 },
     { "type": "range", "id": "tier1_percent", "label": "Tier 1 % off", "min": 0, "max": 90, "step": 1, "default": 15 },

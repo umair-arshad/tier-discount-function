@@ -28,6 +28,7 @@ const TIER_ROWS = 5;
 const DEFAULTS = {
   eligibilityMode: "tag",
   eligibleTag: "tiered-eligible",
+  tierCountingMode: "cart",
   tiers: [
     {minQty: 1, percent: 15},
     {minQty: 2, percent: 20},
@@ -202,6 +203,24 @@ function App() {
             <s-stack gap="base">
               <s-heading>{i18n.translate("tiers.title")}</s-heading>
               <s-text>{i18n.translate("tiers.note")}</s-text>
+              <s-select
+                label={i18n.translate("tiers.countingMode")}
+                name="tierCountingMode"
+                value={fields.tierCountingMode}
+                onChange={event =>
+                  setField("tierCountingMode", event.currentTarget.value)
+                }
+              >
+                <s-option value="cart">{i18n.translate("tiers.countingCart")}</s-option>
+                <s-option value="per_product">
+                  {i18n.translate("tiers.countingPerProduct")}
+                </s-option>
+              </s-select>
+              <s-text>
+                {fields.tierCountingMode === "per_product"
+                  ? i18n.translate("tiers.countingPerProductNote")
+                  : i18n.translate("tiers.countingCartNote")}
+              </s-text>
               {fields.tiers.map((tier, index) => (
                 <s-stack direction="inline" gap="base" key={index}>
                   <s-number-field
@@ -321,6 +340,15 @@ function cleanTiers(rows) {
     .sort((a, b) => a.minQty - b.minQty);
 }
 
+function padTierRows(savedTiers) {
+  const rows = savedTiers.map(t => ({...t}));
+  while (rows.length < TIER_ROWS) {
+    const lastQty = rows.length > 0 ? rows[rows.length - 1].minQty : 0;
+    rows.push({minQty: lastQty + 1, percent: 0});
+  }
+  return rows.slice(0, TIER_ROWS);
+}
+
 function parseConfig(value) {
   const fallback = {
     ...DEFAULTS,
@@ -355,9 +383,15 @@ function parseConfig(value) {
               : "tag";
 
     const savedTiers = cleanTiers(cfg.tiers);
-    const tiers = DEFAULTS.tiers.map((d, i) =>
-      savedTiers[i] ? {...savedTiers[i]} : {...d},
-    );
+    // Pad with disabled (0%) rows, never with the starter defaults:
+    // padding by index with defaults resurrects tiers the merchant
+    // removed (e.g. a saved 3->15% row reappearing as 3->25% on
+    // reopen, then winning the duplicate threshold on the next save).
+    // A config with no tiers array at all is a fresh discount, so it
+    // keeps the starter defaults.
+    const tiers = Array.isArray(cfg.tiers)
+      ? padTierRows(savedTiers)
+      : DEFAULTS.tiers.map(t => ({...t}));
 
     const groupAt = tagName =>
       (Array.isArray(cfg.groupDiscounts) ? cfg.groupDiscounts : []).find(
@@ -371,6 +405,7 @@ function parseConfig(value) {
       eligibleTag: tag || DEFAULTS.eligibleTag,
       eligibleProductIds: ids,
       eligibleCollectionIds: collections,
+      tierCountingMode: cfg.tierCountingMode === "per_product" ? "per_product" : "cart",
       tiers,
       consultantTag: consultant?.tag || DEFAULTS.consultantTag,
       consultantPercent: clampPercent(
@@ -536,6 +571,7 @@ function useExtensionData() {
       config = {
         ...base,
         mode: "automatic",
+        tierCountingMode: fields.tierCountingMode === "per_product" ? "per_product" : "cart",
         tiers: cleanTiers(fields.tiers),
         groupDiscounts: [
           {
