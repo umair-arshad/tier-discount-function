@@ -5,29 +5,71 @@
 //   2) Code discount       -> mode: "combined"   (product % + free shipping, see delivery file)
 //
 // Rules, in priority order:
+//   - Per-product Discount metaobject ($app:discount, referenced from the
+//     product metafield $app:discount) wins for its own line. It never
+//     stacks with group/tiered on the same line, and its line does not
+//     count toward the tier quantity. Automatic mode only.
+//       type "percentage"   -> amount is % off
+//       type "fixed_amount" -> amount off EACH item
+//       minimum_amount      -> line subtotal (price x qty) must reach it
+//       code                -> used as the discount message when set
 //   - Group discount wins over tiered. Never stack them.
 //   - Tiered: count ALL eligible items in the cart (mix-and-match),
 //     find the best tier reached, apply that % to every eligible line.
 //   - Combined: apply combined.percent to every eligible line.
-//   - Bad / missing config -> no discount, never throw. A crashing
-//     function can disturb checkout, so degrade to { operations: [] }.
+//   - Missing config metafield (discount created in Admin UI) -> fall back
+//     to the starter defaults below instead of silently doing nothing.
+//     A discount whose classes include SHIPPING is treated as the
+//     combined code discount; anything else as the automatic discount.
+//   - Bad data -> that rule is skipped, never throw. A crashing function
+//     can disturb checkout, so degrade to { operations: [] }.
+
+const DEFAULT_AUTOMATIC_CONFIG = {
+  mode: "automatic",
+  eligibleProductIds: [],
+  eligibleProductTag: "tiered-eligible",
+  tiers: [
+    { minQty: 1, percent: 15 },
+    { minQty: 2, percent: 20 },
+    { minQty: 3, percent: 25 },
+  ],
+  groupDiscounts: [
+    { tag: "consultant", percent: 20, message: "Consultant pricing — 20% off" },
+    { tag: "team-leader", percent: 25, message: "Team Leader pricing — 25% off" },
+  ],
+};
+
+const DEFAULT_COMBINED_CONFIG = {
+  mode: "combined",
+  eligibleProductIds: [],
+  eligibleProductTag: "",
+  combined: { percent: 10, freeShipping: true, message: "Save 10% + free shipping" },
+};
 
 function parseConfig(input) {
   try {
     const mf = input?.discount?.metafield;
-    if (!mf) return null;
-    // 2026-07 API: jsonValue is already parsed. Older templates: value is a JSON string.
-    if (mf.jsonValue && typeof mf.jsonValue === "object") return mf.jsonValue;
-    if (typeof mf.value === "string" && mf.value) return JSON.parse(mf.value);
-    return null;
+    if (mf) {
+      // 2026-07 API: jsonValue is already parsed. Older templates: value is a JSON string.
+      if (mf.jsonValue && typeof mf.jsonValue === "object") return mf.jsonValue;
+      if (typeof mf.value === "string" && mf.value) return JSON.parse(mf.value);
+    }
   } catch {
-    return null;
+    // fall through to defaults
   }
+  const classes = input?.discount?.discountClasses || [];
+  return classes.includes("SHIPPING") ? DEFAULT_COMBINED_CONFIG : DEFAULT_AUTOMATIC_CONFIG;
 }
 
 function cleanPercent(p) {
   const n = Number(p);
   if (!Number.isFinite(n) || n <= 0 || n > 90) return null;
+  return n;
+}
+
+function cleanAmount(a) {
+  const n = Number(a);
+  if (!Number.isFinite(n) || n <= 0) return null;
   return n;
 }
 
@@ -45,6 +87,50 @@ function isEligible(line, config) {
   }
   // 3) Empty list + no tag = all products eligible
   return true;
+}
+
+// Returns a discount candidate for the line's Discount metaobject, or null.
+function getMetaobjectCandidate(line) {
+  try {
+    const ref = line?.merchandise?.product?.discountMetafield?.reference;
+    if (!ref) return null;
+
+    const type = String(ref.type?.value || "").trim().toLowerCase();
+    const amount = cleanAmount(ref.amount?.value);
+    if (amount === null) return null;
+
+    const minimum = Number(ref.minimumAmount?.value);
+    if (Number.isFinite(minimum) && minimum > 0) {
+      const unitPrice = Number(line?.cost?.amountPerQuantity?.amount);
+      const qty = Number(line.quantity) || 0;
+      if (!Number.isFinite(unitPrice) || unitPrice * qty < minimum) return null;
+    }
+
+    const code = String(ref.code?.value || "").trim();
+    const target = { cartLine: { id: line.id } };
+
+    if (type === "percentage" || type === "percent" || type === "%") {
+      const percent = cleanPercent(amount);
+      if (percent === null) return null;
+      return {
+        message: code || `Save ${percent}%`,
+        targets: [target],
+        value: { percentage: { value: percent } },
+      };
+    }
+
+    if (type === "fixed_amount" || type === "fixed" || type === "amount") {
+      return {
+        message: code || `Save ${amount} per item`,
+        targets: [target],
+        value: { fixedAmount: { amount, appliesToEachItem: true } },
+      };
+    }
+
+    return null; // unknown type -> ignore, fall back to group/tiered
+  } catch {
+    return null;
+  }
 }
 
 function getGroupPercent(input, config) {
@@ -74,43 +160,59 @@ function getTierPercent(totalQty, config) {
 
 export function cartLinesDiscountsGenerateRun(input) {
   const config = parseConfig(input);
-  if (!config || typeof config !== "object") return { operations: [] };
-
   const lines = Array.isArray(input?.cart?.lines) ? input.cart.lines : [];
-  const eligible = lines.filter((line) => isEligible(line, config));
-  if (eligible.length === 0) return { operations: [] };
+  if (lines.length === 0) return { operations: [] };
 
-  let result = null;
+  const candidates = [];
 
   if (config.mode === "combined") {
     const percent = cleanPercent(config.combined?.percent);
     if (percent === null) return { operations: [] };
-    result = { percent, message: config.combined?.message || `Save ${percent}%` };
+    const eligible = lines.filter((line) => isEligible(line, config));
+    if (eligible.length === 0) return { operations: [] };
+    candidates.push({
+      message: config.combined?.message || `Save ${percent}%`,
+      targets: eligible.map((line) => ({ cartLine: { id: line.id } })),
+      value: { percentage: { value: percent } },
+    });
   } else {
-    // Automatic mode: group first, tiered second
-    result = getGroupPercent(input, config);
-    if (!result) {
-      const totalQty = eligible.reduce((sum, l) => sum + (Number(l.quantity) || 0), 0);
-      result = getTierPercent(totalQty, config);
+    // Automatic mode: per-product metaobject first (its own line only),
+    // then group, then tiered for the remaining eligible lines.
+    const metaLineIds = new Set();
+    for (const line of lines) {
+      const candidate = getMetaobjectCandidate(line);
+      if (candidate) {
+        candidates.push(candidate);
+        metaLineIds.add(line.id);
+      }
+    }
+
+    const eligible = lines.filter((line) => !metaLineIds.has(line.id) && isEligible(line, config));
+    if (eligible.length > 0) {
+      let result = getGroupPercent(input, config);
+      if (!result) {
+        const totalQty = eligible.reduce((sum, l) => sum + (Number(l.quantity) || 0), 0);
+        result = getTierPercent(totalQty, config);
+      }
+      if (result) {
+        candidates.push({
+          message: result.message,
+          targets: eligible.map((line) => ({ cartLine: { id: line.id } })),
+          value: { percentage: { value: result.percent } },
+        });
+      }
     }
   }
 
-  if (!result) return { operations: [] };
+  if (candidates.length === 0) return { operations: [] };
 
   return {
     operations: [
       {
         productDiscountsAdd: {
-          candidates: [
-            {
-              message: result.message,
-              targets: eligible.map((line) => ({ cartLine: { id: line.id } })),
-              value: { percentage: { value: result.percent } },
-            },
-          ],
-          // ALL = apply this one candidate to all its targets.
-          // If you switch to the CLI-generated enums, use
-          // ProductDiscountSelectionStrategy.All instead of "ALL".
+          candidates,
+          // ALL = apply every candidate to its targets. Candidates never
+          // share a target line, so nothing stacks on the same line.
           selectionStrategy: "ALL",
         },
       },

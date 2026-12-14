@@ -3,6 +3,11 @@ query CartLinesInput {
     lines {
       id
       quantity
+      cost {
+        amountPerQuantity {
+          amount
+        }
+      }
       merchandise {
         __typename
         ... on ProductVariant {
@@ -12,6 +17,24 @@ query CartLinesInput {
             hasTags(tags: ["tiered-eligible"]) {
               tag
               hasTag
+            }
+            discountMetafield: metafield(namespace: "$app", key: "discount") {
+              reference {
+                ... on Metaobject {
+                  amount: field(key: "amount") {
+                    value
+                  }
+                  code: field(key: "code") {
+                    value
+                  }
+                  minimumAmount: field(key: "minimum_amount") {
+                    value
+                  }
+                  type: field(key: "type") {
+                    value
+                  }
+                }
+              }
             }
           }
         }

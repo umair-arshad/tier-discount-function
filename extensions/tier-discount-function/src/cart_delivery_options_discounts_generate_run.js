@@ -2,17 +2,26 @@
 // Codiux Discounts — delivery target (free shipping for the combined code only)
 // The automatic tiered / group discount must return no shipping discount,
 // so this file returns [] unless mode === "combined" and freeShipping is true.
+//
+// Missing config metafield (discount created in Admin UI): a discount whose
+// classes include SHIPPING is treated as the combined code discount and
+// gets free shipping, matching the cart-lines fallback.
 
 function parseConfig(input) {
   try {
     const mf = input?.discount?.metafield;
-    if (!mf) return null;
-    if (mf.jsonValue && typeof mf.jsonValue === "object") return mf.jsonValue;
-    if (typeof mf.value === "string" && mf.value) return JSON.parse(mf.value);
-    return null;
+    if (mf) {
+      if (mf.jsonValue && typeof mf.jsonValue === "object") return mf.jsonValue;
+      if (typeof mf.value === "string" && mf.value) return JSON.parse(mf.value);
+    }
   } catch {
-    return null;
+    // fall through to the class-based fallback
   }
+  const classes = input?.discount?.discountClasses || [];
+  if (classes.includes("SHIPPING")) {
+    return { mode: "combined", combined: { percent: 10, freeShipping: true } };
+  }
+  return null;
 }
 
 export function cartDeliveryOptionsDiscountsGenerateRun(input) {
