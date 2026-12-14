@@ -46,3 +46,9 @@ access.admin = "merchant_read_write"
 
 [sidekick]
 extensions_summary = "Read discount entries stored in the app"
+
+# Required because the app has a theme app extension (tier-pricing-display)
+# that runs code on the online store. The block is pure Liquid with no
+# external calls, so no origins are declared.
+[network_access]
+allowed_sources = []
