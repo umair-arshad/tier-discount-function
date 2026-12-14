@@ -5,7 +5,7 @@
 //   2) Code discount       -> mode: "combined"   (product % + free shipping, see delivery file)
 //
 // Rules, in priority order:
-//   - Per-product discount (JSON in the product metafield $app:discount,
+//   - Per-product discount (JSON in the product metafield $app:discount_config,
 //     e.g. {"amount":30,"type":"percentage","code":"TEST30PCT"}) wins for
 //     its own line. It never stacks with group/tiered on the same line,
 //     and its line does not count toward the tier quantity. Automatic
@@ -110,7 +110,7 @@ function isEligible(line, config) {
 }
 
 // Returns a discount candidate for the line's per-product JSON discount
-// metafield ($app:discount), or null.
+// metafield ($app:discount_config), or null.
 function getMetaobjectCandidate(line) {
   try {
     const mf = line?.merchandise?.product?.discountMetafield;

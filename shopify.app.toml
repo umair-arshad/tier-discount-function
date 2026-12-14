@@ -27,7 +27,7 @@ redirect_urls = [ "https://shopify.dev/apps/default-app-home/api/auth" ]
 # (A metaobject_reference cannot be traversed in discount function input
 # queries — the Metafield type has no `reference` field — so the discount
 # function reads this JSON metafield directly.)
-[product.metafields.app.discount]
+[product.metafields.app.discount_config]
 name = "Discount"
 description = "Per-product discount JSON: amount, type (percentage|fixed_amount), code, minimum_amount"
 type = "json"

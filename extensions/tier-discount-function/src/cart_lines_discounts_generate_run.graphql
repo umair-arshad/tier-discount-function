@@ -18,7 +18,7 @@ query CartLinesInput {
               tag
               hasTag
             }
-            discountMetafield: metafield(namespace: "$app", key: "discount") {
+            discountMetafield: metafield(namespace: "$app", key: "discount_config") {
               jsonValue
               value
             }
