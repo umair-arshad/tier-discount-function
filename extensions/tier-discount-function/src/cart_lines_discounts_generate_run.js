@@ -4,6 +4,17 @@
 //   1) Automatic discount  -> mode: "automatic"  (tiered + Consultant / Team Leader)
 //   2) Code discount       -> mode: "combined"   (product % + free shipping, see delivery file)
 //
+// Merchant configuration (written by the discount settings card into the
+// $app:function-configuration JSON metafield; the same JSON also feeds
+// the input query variables eligibleProductTags / eligibleCollectionIds /
+// customerGroupTags):
+//   eligibilityMode: "all" | "products" | "collections" | "tag"
+//   eligibleProductIds / eligibleCollectionIds / eligibleProductTag(s)
+//   tiers: [{minQty, percent}] — thresholds and percentages configurable
+//   groupDiscounts: [{tag, percent, message}] — Consultant / Team Leader
+//   combined: {discountType: "percentage"|"fixed_amount", percent,
+//              amount, freeShipping, message}
+//
 // Rules, in priority order:
 //   - Per-product discount (JSON in the product metafield $app:discount_config,
 //     e.g. {"amount":30,"type":"percentage","code":"TEST30PCT"}) wins for
@@ -29,8 +40,12 @@
 
 const DEFAULT_AUTOMATIC_CONFIG = {
   mode: "automatic",
+  eligibilityMode: "tag",
   eligibleProductIds: [],
+  eligibleCollectionIds: [],
   eligibleProductTag: "tiered-eligible",
+  eligibleProductTags: ["tiered-eligible"],
+  customerGroupTags: ["consultant", "team-leader"],
   tiers: [
     { minQty: 1, percent: 15 },
     { minQty: 2, percent: 20 },
@@ -44,9 +59,19 @@ const DEFAULT_AUTOMATIC_CONFIG = {
 
 const DEFAULT_COMBINED_CONFIG = {
   mode: "combined",
+  eligibilityMode: "all",
   eligibleProductIds: [],
+  eligibleCollectionIds: [],
   eligibleProductTag: "",
-  combined: { percent: 10, freeShipping: true, message: "Save 10% + free shipping" },
+  eligibleProductTags: [],
+  customerGroupTags: ["consultant", "team-leader"],
+  combined: {
+    discountType: "percentage",
+    percent: 10,
+    amount: 0,
+    freeShipping: true,
+    message: "Save 10% + free shipping",
+  },
 };
 
 function isOurConfigShape(cfg) {
@@ -63,15 +88,44 @@ function isOurConfigShape(cfg) {
   );
 }
 
+const ELIGIBILITY_MODES = ["all", "products", "collections", "tag"];
+
+function normalizeConfig(cfg) {
+  const config = { ...cfg };
+  const ids = Array.isArray(config.eligibleProductIds) ? config.eligibleProductIds : [];
+  const collections = Array.isArray(config.eligibleCollectionIds)
+    ? config.eligibleCollectionIds
+    : [];
+  config.eligibleProductIds = ids;
+  config.eligibleCollectionIds = collections;
+
+  const tags = Array.isArray(config.eligibleProductTags)
+    ? config.eligibleProductTags.filter((t) => typeof t === "string" && t.trim())
+    : [];
+  if (tags.length === 0 && typeof config.eligibleProductTag === "string" && config.eligibleProductTag.trim()) {
+    tags.push(config.eligibleProductTag.trim());
+  }
+  config.eligibleProductTags = tags;
+  config.eligibleProductTag = tags[0] || "";
+
+  if (!ELIGIBILITY_MODES.includes(config.eligibilityMode)) {
+    // Infer from older config shapes: explicit lists win over tag,
+    // tag wins over all-products.
+    config.eligibilityMode =
+      ids.length > 0 ? "products" : collections.length > 0 ? "collections" : tags.length > 0 ? "tag" : "all";
+  }
+  return config;
+}
+
 function parseConfig(input) {
   try {
     const mf = input?.discount?.metafield;
     if (mf) {
       // 2026-07 API: jsonValue is already parsed. Older templates: value is a JSON string.
-      if (isOurConfigShape(mf.jsonValue)) return mf.jsonValue;
+      if (isOurConfigShape(mf.jsonValue)) return normalizeConfig(mf.jsonValue);
       if (typeof mf.value === "string" && mf.value) {
         const parsed = JSON.parse(mf.value);
-        if (isOurConfigShape(parsed)) return parsed;
+        if (isOurConfigShape(parsed)) return normalizeConfig(parsed);
       }
     }
   } catch {
@@ -96,17 +150,22 @@ function cleanAmount(a) {
 function isEligible(line, config) {
   const product = line?.merchandise?.product;
   if (!product) return false;
-  // 1) Explicit product list wins if present
-  if (Array.isArray(config.eligibleProductIds) && config.eligibleProductIds.length > 0) {
-    return config.eligibleProductIds.includes(product.id);
+  switch (config.eligibilityMode) {
+    case "products":
+      return (config.eligibleProductIds || []).includes(product.id);
+    case "collections":
+      // Resolved by the input query from the eligibleCollectionIds variable.
+      return product.inAnyCollection === true;
+    case "tag": {
+      const wanted = new Set(config.eligibleProductTags || []);
+      if (wanted.size === 0) return false;
+      const tags = product.hasTags || [];
+      return tags.some((t) => t.hasTag && wanted.has(t.tag));
+    }
+    case "all":
+    default:
+      return true;
   }
-  // 2) Else product tag, if configured
-  if (config.eligibleProductTag) {
-    const tags = product.hasTags || [];
-    return tags.some((t) => t.tag === config.eligibleProductTag && t.hasTag);
-  }
-  // 3) Empty list + no tag = all products eligible
-  return true;
 }
 
 // Returns a discount candidate for the line's per-product JSON discount
@@ -176,9 +235,20 @@ function getGroupPercent(input, config) {
 }
 
 function getTierPercent(totalQty, config) {
-  const tiers = (Array.isArray(config.tiers) ? config.tiers : [])
-    .map((t) => ({ minQty: Number(t?.minQty), percent: cleanPercent(t?.percent) }))
-    .filter((t) => Number.isFinite(t.minQty) && t.minQty >= 1 && t.percent !== null)
+  // Thresholds and percentages are merchant-configurable. Clean the
+  // ladder, keep the best percent per threshold, then apply the highest
+  // threshold the cart has reached.
+  const byThreshold = new Map();
+  for (const t of Array.isArray(config.tiers) ? config.tiers : []) {
+    const minQty = Math.floor(Number(t?.minQty));
+    const percent = cleanPercent(t?.percent);
+    if (!Number.isFinite(minQty) || minQty < 1 || percent === null) continue;
+    if (!byThreshold.has(minQty) || percent > byThreshold.get(minQty)) {
+      byThreshold.set(minQty, percent);
+    }
+  }
+  const tiers = [...byThreshold.entries()]
+    .map(([minQty, percent]) => ({ minQty, percent }))
     .sort((a, b) => b.minQty - a.minQty); // highest threshold first
   const hit = tiers.find((t) => totalQty >= t.minQty);
   if (!hit) return null;
@@ -193,15 +263,27 @@ export function cartLinesDiscountsGenerateRun(input) {
   const candidates = [];
 
   if (config.mode === "combined") {
-    const percent = cleanPercent(config.combined?.percent);
-    if (percent === null) return { operations: [] };
     const eligible = lines.filter((line) => isEligible(line, config));
     if (eligible.length === 0) return { operations: [] };
-    candidates.push({
-      message: config.combined?.message || `Save ${percent}%`,
-      targets: eligible.map((line) => ({ cartLine: { id: line.id } })),
-      value: { percentage: { value: percent } },
-    });
+    const targets = eligible.map((line) => ({ cartLine: { id: line.id } }));
+    const type = String(config.combined?.discountType || "percentage").trim().toLowerCase();
+    if (type === "fixed_amount" || type === "fixed" || type === "amount") {
+      const amount = cleanAmount(config.combined?.amount);
+      if (amount === null) return { operations: [] };
+      candidates.push({
+        message: config.combined?.message || `Save ${amount} per item + free shipping`,
+        targets,
+        value: { fixedAmount: { amount, appliesToEachItem: true } },
+      });
+    } else {
+      const percent = cleanPercent(config.combined?.percent);
+      if (percent === null) return { operations: [] };
+      candidates.push({
+        message: config.combined?.message || `Save ${percent}% + free shipping`,
+        targets,
+        value: { percentage: { value: percent } },
+      });
+    }
   } else {
     // Automatic mode: per-product metaobject first (its own line only),
     // then group, then tiered for the remaining eligible lines.

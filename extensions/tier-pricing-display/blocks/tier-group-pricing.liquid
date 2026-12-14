@@ -1,0 +1,123 @@
+{% comment %}
+  Tier & Group Pricing — storefront display block.
+
+  Display only: the actual discounts are applied automatically in cart
+  and checkout by the Tier Discount Function. This block lets shoppers
+  SEE the pricing before checkout:
+    - the tier table (buy N+ eligible items, save X%), and
+    - exclusive Consultant / Team Leader pricing for signed-in
+      customers with the matching customer tag.
+
+  Keep the block settings in sync with the discount's settings card
+  (same thresholds, percentages, tags and eligible tag).
+{% endcomment %}
+
+{%- assign eligible = false -%}
+{%- if block.settings.show_for_all_products -%}
+  {%- assign eligible = true -%}
+{%- elsif block.settings.eligible_tag != blank and product.tags contains block.settings.eligible_tag -%}
+  {%- assign eligible = true -%}
+{%- endif -%}
+
+{%- if eligible -%}
+  {%- assign group_percent = 0 -%}
+  {%- assign group_label = '' -%}
+  {%- if customer -%}
+    {%- if block.settings.consultant_tag != blank and customer.tags contains block.settings.consultant_tag and block.settings.consultant_percent > group_percent -%}
+      {%- assign group_percent = block.settings.consultant_percent -%}
+      {%- assign group_label = block.settings.consultant_label -%}
+    {%- endif -%}
+    {%- if block.settings.team_leader_tag != blank and customer.tags contains block.settings.team_leader_tag and block.settings.team_leader_percent > group_percent -%}
+      {%- assign group_percent = block.settings.team_leader_percent -%}
+      {%- assign group_label = block.settings.team_leader_label -%}
+    {%- endif -%}
+  {%- endif -%}
+
+  <div class="tier-group-pricing" {{ block.shopify_attributes }}>
+    {%- if block.settings.heading != blank -%}
+      <p class="tier-group-pricing__heading">{{ block.settings.heading }}</p>
+    {%- endif -%}
+
+    {%- if group_percent > 0 -%}
+      {%- assign variant = product.selected_or_first_available_variant -%}
+      {%- assign multiplier = 100 | minus: group_percent -%}
+      {%- assign group_price = variant.price | times: multiplier | divided_by: 100.0 | round -%}
+      <p class="tier-group-pricing__group">
+        {{ group_label }}: <strong>{{ group_price | money }}</strong>
+        <span class="tier-group-pricing__was">{{ variant.price | money }}</span>
+        ({{ group_percent }}% off, applied automatically)
+      </p>
+    {%- endif -%}
+
+    <ul class="tier-group-pricing__tiers">
+      {%- if block.settings.tier1_percent > 0 -%}
+        <li>Buy {{ block.settings.tier1_qty }}+ eligible items, save {{ block.settings.tier1_percent }}%</li>
+      {%- endif -%}
+      {%- if block.settings.tier2_percent > 0 -%}
+        <li>Buy {{ block.settings.tier2_qty }}+ eligible items, save {{ block.settings.tier2_percent }}%</li>
+      {%- endif -%}
+      {%- if block.settings.tier3_percent > 0 -%}
+        <li>Buy {{ block.settings.tier3_qty }}+ eligible items, save {{ block.settings.tier3_percent }}%</li>
+      {%- endif -%}
+      {%- if block.settings.tier4_percent > 0 -%}
+        <li>Buy {{ block.settings.tier4_qty }}+ eligible items, save {{ block.settings.tier4_percent }}%</li>
+      {%- endif -%}
+      {%- if block.settings.tier5_percent > 0 -%}
+        <li>Buy {{ block.settings.tier5_qty }}+ eligible items, save {{ block.settings.tier5_percent }}%</li>
+      {%- endif -%}
+    </ul>
+    <p class="tier-group-pricing__note">Discounts apply automatically in your cart — no code needed.</p>
+  </div>
+{%- endif -%}
+
+{% schema %}
+{
+  "name": "Tier & group pricing",
+  "target": "section",
+  "settings": [
+    {
+      "type": "text",
+      "id": "heading",
+      "label": "Heading",
+      "default": "Quantity discounts"
+    },
+    {
+      "type": "checkbox",
+      "id": "show_for_all_products",
+      "label": "Show on all products",
+      "default": false
+    },
+    {
+      "type": "text",
+      "id": "eligible_tag",
+      "label": "Eligible product tag",
+      "default": "tiered-eligible",
+      "info": "Used when 'Show on all products' is off. Match the tag in the discount settings card."
+    },
+    {
+      "type": "header",
+      "content": "Tiered discounts"
+    },
+    { "type": "number", "id": "tier1_qty", "label": "Tier 1 minimum items", "default": 1 },
+    { "type": "range", "id": "tier1_percent", "label": "Tier 1 % off", "min": 0, "max": 90, "step": 1, "default": 15 },
+    { "type": "number", "id": "tier2_qty", "label": "Tier 2 minimum items", "default": 2 },
+    { "type": "range", "id": "tier2_percent", "label": "Tier 2 % off", "min": 0, "max": 90, "step": 1, "default": 20 },
+    { "type": "number", "id": "tier3_qty", "label": "Tier 3 minimum items", "default": 3 },
+    { "type": "range", "id": "tier3_percent", "label": "Tier 3 % off", "min": 0, "max": 90, "step": 1, "default": 25 },
+    { "type": "number", "id": "tier4_qty", "label": "Tier 4 minimum items", "default": 5 },
+    { "type": "range", "id": "tier4_percent", "label": "Tier 4 % off", "min": 0, "max": 90, "step": 1, "default": 0 },
+    { "type": "number", "id": "tier5_qty", "label": "Tier 5 minimum items", "default": 10 },
+    { "type": "range", "id": "tier5_percent", "label": "Tier 5 % off", "min": 0, "max": 90, "step": 1, "default": 0 },
+    {
+      "type": "header",
+      "content": "Exclusive group pricing"
+    },
+    { "type": "text", "id": "consultant_label", "label": "Consultant label", "default": "Consultant pricing" },
+    { "type": "text", "id": "consultant_tag", "label": "Consultant customer tag", "default": "consultant" },
+    { "type": "range", "id": "consultant_percent", "label": "Consultant % off", "min": 0, "max": 90, "step": 1, "default": 20 },
+    { "type": "text", "id": "team_leader_label", "label": "Team Leader label", "default": "Team Leader pricing" },
+    { "type": "text", "id": "team_leader_tag", "label": "Team Leader customer tag", "default": "team-leader" },
+    { "type": "range", "id": "team_leader_percent", "label": "Team Leader % off", "min": 0, "max": 90, "step": 1, "default": 25 }
+  ]
+}
+{% endschema %}

@@ -1,4 +1,3 @@
-
 import "@shopify/ui-extensions/preact";
 import {render} from "preact";
 import {useState, useEffect, useMemo} from "preact/hooks";
@@ -7,125 +6,64 @@ export default async () => {
   render(<App />, document.body);
 };
 
-function AppliesToCollections({
-  onClickAdd,
-  onClickRemove,
-  value,
-  defaultValue,
-  i18n,
-  appliesTo,
-  onAppliesToChange,
-}) {
-  return (
-    <s-section>
-      <s-box display="none">
-        <s-text-field
-          value={value.map(({id}) => id).join(",")}
-          label=""
-          name="collectionsIds"
-          defaultValue={defaultValue.map(({id}) => id).join(",")}
-        />
-      </s-box>
-      <s-stack gap="base">
-        <s-stack direction="inline" alignItems="end" gap="base">
-          <s-select
-            label={i18n.translate("collections.appliesTo")}
-            name="appliesTo"
-            value={appliesTo}
-            onChange={event =>
-              onAppliesToChange(event.currentTarget.value)
-            }
-          >
-            <s-option value="all">
-              {i18n.translate("collections.allProducts")}
-            </s-option>
-            <s-option value="collections">
-              {i18n.translate("collections.collections")}
-            </s-option>
-          </s-select>
+// This settings card writes the config the Tier Discount Function reads
+// ($app:function-configuration). The same JSON feeds the function's
+// input query variables (eligibleProductTags, eligibleCollectionIds,
+// customerGroupTags), so those top-level keys are always written.
+//
+//   Shipping class off = automatic discount:
+//     tiered quantity pricing (configurable thresholds + percentages)
+//     plus Consultant / Team Leader group pricing for signed-in
+//     customers with the configured customer tags.
+//   Shipping class on = combined code discount:
+//     product discount (percentage or fixed amount per item) plus
+//     free shipping, from a single code.
+//
+// Eligibility (which products qualify) is configurable per discount:
+// all products, selected products, selected collections, or a product
+// tag. Percentages are capped at 90 to match the function's guard.
 
-          {appliesTo === "all" ? null : (
-            <s-box inlineSize="180px">
-              <s-button onClick={onClickAdd}>
-                {i18n.translate("collections.buttonLabel")}
-              </s-button>
-            </s-box>
-          )}
-        </s-stack>
-        <CollectionsSection collections={value} onClickRemove={onClickRemove} />
-      </s-stack>
-    </s-section>
-  );
-}
+const TIER_ROWS = 5;
 
-function CollectionsSection({
-  collections,
-  onClickRemove,
-}) {
-  if (collections.length === 0) {
-    return null;
-  }
-
-  return collections.map(collection => (
-    <s-stack
-      direction="inline"
-      alignItems="center"
-      justifyContent="space-between"
-      key={collection.id}
-    >
-      <s-link
-        href={`shopify://admin/collections/${collection.id.split("/").pop()}`}
-        target="_blank"
-      >
-        {collection.title}
-      </s-link>
-      <s-button variant="tertiary" onClick={() => onClickRemove(collection.id)}>
-        <s-icon type="x-circle" />
-      </s-button>
-    </s-stack>
-  ));
-}
+const DEFAULTS = {
+  eligibilityMode: "tag",
+  eligibleTag: "tiered-eligible",
+  tiers: [
+    {minQty: 1, percent: 15},
+    {minQty: 2, percent: 20},
+    {minQty: 3, percent: 25},
+    {minQty: 5, percent: 0},
+    {minQty: 10, percent: 0},
+  ],
+  consultantTag: "consultant",
+  consultantPercent: 20,
+  teamLeaderTag: "team-leader",
+  teamLeaderPercent: 25,
+  combinedType: "percentage",
+  combinedPercent: 10,
+  combinedAmount: 5,
+};
 
 function App() {
+  const {i18n} = shopify;
+  const data = useExtensionData();
   const {
     applyExtensionMetafieldChange,
-    i18n,
-    initialPercentages,
-    onPercentageValueChange,
-    percentages,
     resetForm,
-    initialCollections,
-    collections,
-    appliesTo,
-    onAppliesToChange,
-    removeCollection,
-    onSelectedCollections,
+    fields,
+    setField,
+    setTier,
+    shippingOn,
+    handleToggleShipping,
+    error,
     loading,
-  } = useExtensionData();
-
-  const [error, setError] = useState();
-
-  const {discounts} = shopify;
-  const discountClassesSignalValue = discounts?.discountClasses?.value ?? [];
-
-  const handleToggleDiscountClass = async (nextValue) => {
-    const nextDiscountClasses = discountClassesSignalValue.includes(
-      nextValue,
-    )
-      ? discountClassesSignalValue.filter((c) => c !== nextValue)
-      : [...discountClassesSignalValue, nextValue];
-
-    const result =
-      await discounts?.updateDiscountClasses?.(nextDiscountClasses);
-
-    if (!result.success) {
-      setError(i18n.translate("error"));
-    }
-
-    if (result.success && error) {
-      setError(undefined);
-    }
-  };
+    products,
+    collections,
+    onPickProducts,
+    onPickCollections,
+    removeProduct,
+    removeCollection,
+  } = data;
 
   if (loading) {
     return <s-text>{i18n.translate("loading")}</s-text>;
@@ -142,116 +80,332 @@ function App() {
       <s-section>
         <s-stack gap="base">
           {error ? <s-banner tone="critical">{error}</s-banner> : null}
-          <s-stack gap="none">
-            <s-checkbox
-              checked={discountClassesSignalValue.includes("product")}
-              onChange={() => handleToggleDiscountClass("product")}
-              label={i18n.translate("discountClasses.product")}
-              disabled={
-                discountClassesSignalValue.length === 1 &&
-                discountClassesSignalValue.includes("product")
+
+          <s-checkbox
+            checked
+            disabled
+            label={i18n.translate("discountClasses.product")}
+          />
+          <s-checkbox
+            checked={shippingOn}
+            onChange={handleToggleShipping}
+            label={i18n.translate("discountClasses.shipping")}
+          />
+          <s-text>
+            {shippingOn
+              ? i18n.translate("mode.combined")
+              : i18n.translate("mode.automatic")}
+          </s-text>
+
+          <s-divider />
+
+          <s-heading>{i18n.translate("eligibility.title")}</s-heading>
+          <s-select
+            label={i18n.translate("eligibility.mode")}
+            name="eligibilityMode"
+            value={fields.eligibilityMode}
+            onChange={event =>
+              setField("eligibilityMode", event.currentTarget.value)
+            }
+          >
+            <s-option value="all">{i18n.translate("eligibility.all")}</s-option>
+            <s-option value="products">
+              {i18n.translate("eligibility.products")}
+            </s-option>
+            <s-option value="collections">
+              {i18n.translate("eligibility.collections")}
+            </s-option>
+            <s-option value="tag">{i18n.translate("eligibility.tag")}</s-option>
+          </s-select>
+
+          {fields.eligibilityMode === "products" ? (
+            <s-stack gap="base">
+              <s-button onClick={onPickProducts}>
+                {i18n.translate("eligibility.pickProducts")}
+              </s-button>
+              <ResourceList items={products} onRemove={removeProduct} />
+              {products.length === 0 ? (
+                <s-text>{i18n.translate("eligibility.noneSelected")}</s-text>
+              ) : null}
+            </s-stack>
+          ) : null}
+
+          {fields.eligibilityMode === "collections" ? (
+            <s-stack gap="base">
+              <s-button onClick={onPickCollections}>
+                {i18n.translate("eligibility.pickCollections")}
+              </s-button>
+              <ResourceList items={collections} onRemove={removeCollection} />
+              {collections.length === 0 ? (
+                <s-text>{i18n.translate("eligibility.noneSelected")}</s-text>
+              ) : null}
+            </s-stack>
+          ) : null}
+
+          {fields.eligibilityMode === "tag" ? (
+            <s-text-field
+              label={i18n.translate("eligibility.tagLabel")}
+              name="eligibleTag"
+              value={fields.eligibleTag}
+              onChange={event =>
+                setField("eligibleTag", event.currentTarget.value)
               }
             />
+          ) : null}
 
-            {discountClassesSignalValue.includes("product") ? (
-              <s-stack gap="none">
+          <s-divider />
+
+          {shippingOn ? (
+            <s-stack gap="base">
+              <s-heading>{i18n.translate("combined.title")}</s-heading>
+              <s-select
+                label={i18n.translate("combined.type")}
+                name="combinedType"
+                value={fields.combinedType}
+                onChange={event =>
+                  setField("combinedType", event.currentTarget.value)
+                }
+              >
+                <s-option value="percentage">
+                  {i18n.translate("combined.percentage")}
+                </s-option>
+                <s-option value="fixed_amount">
+                  {i18n.translate("combined.fixedAmount")}
+                </s-option>
+              </s-select>
+              {fields.combinedType === "fixed_amount" ? (
                 <s-number-field
-                  label={i18n.translate("label")}
-                  name="product"
-                  value={String(percentages.product)}
-                  defaultValue={String(initialPercentages.product)}
+                  label={i18n.translate("combined.amount")}
+                  name="combinedAmount"
+                  value={String(fields.combinedAmount)}
                   min={0}
-                  max={100}
                   onChange={event =>
-                    onPercentageValueChange(
-                      "product",
-                      event.currentTarget.value,
-                    )
+                    setField("combinedAmount", event.currentTarget.value)
                   }
+                />
+              ) : (
+                <s-number-field
+                  label={i18n.translate("combined.percent")}
+                  name="combinedPercent"
+                  value={String(fields.combinedPercent)}
+                  min={0}
+                  max={90}
                   suffix="%"
+                  onChange={event =>
+                    setField("combinedPercent", event.currentTarget.value)
+                  }
                 />
-                <AppliesToCollections
-                  onClickAdd={onSelectedCollections}
-                  onClickRemove={removeCollection}
-                  value={collections}
-                  defaultValue={initialCollections}
-                  i18n={i18n}
-                  appliesTo={appliesTo}
-                  onAppliesToChange={onAppliesToChange}
-                />
-              </s-stack>
-            ) : null}
-          </s-stack>
+              )}
+              <s-text>{i18n.translate("combined.note")}</s-text>
+            </s-stack>
+          ) : (
+            <s-stack gap="base">
+              <s-heading>{i18n.translate("tiers.title")}</s-heading>
+              <s-text>{i18n.translate("tiers.note")}</s-text>
+              {fields.tiers.map((tier, index) => (
+                <s-stack direction="inline" gap="base" key={index}>
+                  <s-number-field
+                    label={i18n.translate("tiers.minQty")}
+                    name={`tierMinQty${index}`}
+                    value={String(tier.minQty)}
+                    min={1}
+                    onChange={event =>
+                      setTier(index, "minQty", event.currentTarget.value)
+                    }
+                  />
+                  <s-number-field
+                    label={i18n.translate("tiers.percent")}
+                    name={`tierPercent${index}`}
+                    value={String(tier.percent)}
+                    min={0}
+                    max={90}
+                    suffix="%"
+                    onChange={event =>
+                      setTier(index, "percent", event.currentTarget.value)
+                    }
+                  />
+                </s-stack>
+              ))}
 
-          <s-divider />
+              <s-divider />
 
-          <s-stack gap="none">
-            <s-checkbox
-              checked={discountClassesSignalValue.includes("order")}
-              onChange={() => handleToggleDiscountClass("order")}
-              label={i18n.translate("discountClasses.order")}
-              disabled={
-                discountClassesSignalValue.length === 1 &&
-                discountClassesSignalValue.includes("order")
-              }
-            />
-
-            {discountClassesSignalValue.includes("order") ? (
-              <s-number-field
-                label={i18n.translate("label")}
-                name="order"
-                value={String(percentages.order)}
-                defaultValue={String(initialPercentages.order)}
-                min={0}
-                max={100}
+              <s-heading>{i18n.translate("groups.title")}</s-heading>
+              <s-text>{i18n.translate("groups.note")}</s-text>
+              <s-text-field
+                label={i18n.translate("groups.consultantTag")}
+                name="consultantTag"
+                value={fields.consultantTag}
                 onChange={event =>
-                  onPercentageValueChange("order", event.currentTarget.value)
+                  setField("consultantTag", event.currentTarget.value)
                 }
-                suffix="%"
               />
-            ) : null}
-          </s-stack>
-
-          <s-divider />
-
-          <s-stack gap="none">
-            <s-checkbox
-              checked={discountClassesSignalValue.includes("shipping")}
-              onChange={() => handleToggleDiscountClass("shipping")}
-              label={i18n.translate("discountClasses.shipping")}
-              disabled={
-                discountClassesSignalValue.length === 1 &&
-                discountClassesSignalValue.includes("shipping")
-              }
-            />
-
-            {discountClassesSignalValue.includes("shipping") ? (
               <s-number-field
-                label={i18n.translate("label")}
-                name="shipping"
-                value={String(percentages.shipping)}
-                defaultValue={String(initialPercentages.shipping)}
+                label={i18n.translate("groups.consultantPercent")}
+                name="consultantPercent"
+                value={String(fields.consultantPercent)}
                 min={0}
-                max={100}
-                onChange={event =>
-                  onPercentageValueChange("shipping", event.currentTarget.value)
-                }
+                max={90}
                 suffix="%"
+                onChange={event =>
+                  setField("consultantPercent", event.currentTarget.value)
+                }
               />
-            ) : null}
-          </s-stack>
+              <s-text-field
+                label={i18n.translate("groups.teamLeaderTag")}
+                name="teamLeaderTag"
+                value={fields.teamLeaderTag}
+                onChange={event =>
+                  setField("teamLeaderTag", event.currentTarget.value)
+                }
+              />
+              <s-number-field
+                label={i18n.translate("groups.teamLeaderPercent")}
+                name="teamLeaderPercent"
+                value={String(fields.teamLeaderPercent)}
+                min={0}
+                max={90}
+                suffix="%"
+                onChange={event =>
+                  setField("teamLeaderPercent", event.currentTarget.value)
+                }
+              />
+            </s-stack>
+          )}
         </s-stack>
       </s-section>
     </s-function-settings>
   );
 }
 
+function ResourceList({items, onRemove}) {
+  if (items.length === 0) return null;
+  return items.map(item => (
+    <s-stack
+      direction="inline"
+      alignItems="center"
+      justifyContent="space-between"
+      key={item.id}
+    >
+      <s-text>{item.title}</s-text>
+      <s-button variant="tertiary" onClick={() => onRemove(item.id)}>
+        <s-icon type="x-circle" />
+      </s-button>
+    </s-stack>
+  ));
+}
+
+function clampPercent(value, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(90, Math.max(0, n));
+}
+
+function cleanAmount(value, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  return n;
+}
+
+function cleanTiers(rows) {
+  const byThreshold = new Map();
+  for (const row of rows || []) {
+    const minQty = Math.floor(Number(row?.minQty));
+    const percent = clampPercent(row?.percent, 0);
+    if (!Number.isFinite(minQty) || minQty < 1 || percent <= 0) continue;
+    if (!byThreshold.has(minQty) || percent > byThreshold.get(minQty)) {
+      byThreshold.set(minQty, percent);
+    }
+  }
+  return [...byThreshold.entries()]
+    .map(([minQty, percent]) => ({minQty, percent}))
+    .sort((a, b) => a.minQty - b.minQty);
+}
+
+function parseConfig(value) {
+  const fallback = {
+    ...DEFAULTS,
+    tiers: DEFAULTS.tiers.map(t => ({...t})),
+    eligibleProductIds: [],
+    eligibleCollectionIds: [],
+  };
+  try {
+    const cfg = JSON.parse(value || "{}");
+    if (!cfg || typeof cfg !== "object" || typeof cfg.mode !== "string") {
+      return fallback;
+    }
+    const ids = Array.isArray(cfg.eligibleProductIds) ? cfg.eligibleProductIds : [];
+    const collections = Array.isArray(cfg.eligibleCollectionIds)
+      ? cfg.eligibleCollectionIds
+      : [];
+    const tag =
+      (Array.isArray(cfg.eligibleProductTags) && cfg.eligibleProductTags[0]) ||
+      cfg.eligibleProductTag ||
+      "";
+    const modes = ["all", "products", "collections", "tag"];
+    const eligibilityMode = modes.includes(cfg.eligibilityMode)
+      ? cfg.eligibilityMode
+      : ids.length > 0
+        ? "products"
+        : collections.length > 0
+          ? "collections"
+          : tag
+            ? "tag"
+            : cfg.mode === "combined"
+              ? "all"
+              : "tag";
+
+    const savedTiers = cleanTiers(cfg.tiers);
+    const tiers = DEFAULTS.tiers.map((d, i) =>
+      savedTiers[i] ? {...savedTiers[i]} : {...d},
+    );
+
+    const groupAt = tagName =>
+      (Array.isArray(cfg.groupDiscounts) ? cfg.groupDiscounts : []).find(
+        g => g?.tag === tagName,
+      );
+    const consultant = groupAt("consultant") || (cfg.groupDiscounts || [])[0];
+    const teamLeader = groupAt("team-leader") || (cfg.groupDiscounts || [])[1];
+
+    return {
+      eligibilityMode,
+      eligibleTag: tag || DEFAULTS.eligibleTag,
+      eligibleProductIds: ids,
+      eligibleCollectionIds: collections,
+      tiers,
+      consultantTag: consultant?.tag || DEFAULTS.consultantTag,
+      consultantPercent: clampPercent(
+        consultant?.percent,
+        DEFAULTS.consultantPercent,
+      ),
+      teamLeaderTag: teamLeader?.tag || DEFAULTS.teamLeaderTag,
+      teamLeaderPercent: clampPercent(
+        teamLeader?.percent,
+        DEFAULTS.teamLeaderPercent,
+      ),
+      combinedType:
+        cfg.combined?.discountType === "fixed_amount"
+          ? "fixed_amount"
+          : "percentage",
+      combinedPercent: clampPercent(
+        cfg.combined?.percent,
+        DEFAULTS.combinedPercent,
+      ),
+      combinedAmount: cleanAmount(cfg.combined?.amount, DEFAULTS.combinedAmount),
+    };
+  } catch {
+    return fallback;
+  }
+}
+
 function useExtensionData() {
   const {applyMetafieldChange, i18n, data, resourcePicker, query} = shopify;
+  const {discounts} = shopify;
+  const discountClasses = discounts?.discountClasses?.value ?? [];
+  const shippingOn = discountClasses.includes("shipping");
 
-  const metafieldConfig = useMemo(
+  const initial = useMemo(
     () =>
-      parseMetafield(
+      parseConfig(
         data?.metafields?.find(
           metafield => metafield.key === "function-configuration",
         )?.value,
@@ -259,126 +413,190 @@ function useExtensionData() {
     [data?.metafields],
   );
 
-  const [percentages, setPercentages] = useState(metafieldConfig.percentages);
-  const [initialCollections, setInitialCollections] = useState(
-    [],
-  );
+  const [fields, setFields] = useState(initial);
+  const [products, setProducts] = useState([]);
   const [collections, setCollections] = useState([]);
-  const [appliesTo, setAppliesTo] = useState("all");
-  const [loading, setLoading] = useState(false);
+  const [initialProducts, setInitialProducts] = useState([]);
+  const [initialCollections, setInitialCollections] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState();
 
   useEffect(() => {
-    const fetchCollections = async () => {
+    const load = async () => {
       setLoading(true);
-      const selectedCollections = await getCollections(
-        metafieldConfig.collectionIds,
-        query,
-      );
-      setInitialCollections(selectedCollections);
-      setCollections(selectedCollections);
+      const [loadedProducts, loadedCollections] = await Promise.all([
+        getNodes(initial.eligibleProductIds, query),
+        getNodes(initial.eligibleCollectionIds, query),
+      ]);
+      setProducts(loadedProducts);
+      setInitialProducts(loadedProducts);
+      setCollections(loadedCollections);
+      setInitialCollections(loadedCollections);
       setLoading(false);
-      setAppliesTo(selectedCollections.length > 0 ? "collections" : "all");
     };
-    fetchCollections();
-  }, [metafieldConfig.collectionIds, query]);
+    load();
+  }, [initial.eligibleProductIds, initial.eligibleCollectionIds, query]);
 
-  const onPercentageValueChange = async (type, value) => {
-    setPercentages(prev => ({
+  const setField = (key, value) => {
+    setFields(prev => ({...prev, [key]: value}));
+  };
+
+  const setTier = (index, key, value) => {
+    setFields(prev => ({
       ...prev,
-      [type]: Number(value),
+      tiers: prev.tiers.map((tier, i) =>
+        i === index ? {...tier, [key]: value} : tier,
+      ),
     }));
   };
 
-  const onAppliesToChange = (value) => {
-    setAppliesTo(value);
-    if (value === "all") {
-      setCollections([]);
+  const handleToggleShipping = async () => {
+    const next = shippingOn
+      ? discountClasses.filter(c => c !== "shipping")
+      : [...discountClasses, "shipping"];
+    // Product class always stays on: both modes discount product lines.
+    const withProduct = next.includes("product") ? next : [...next, "product"];
+    const result = await discounts?.updateDiscountClasses?.(withProduct);
+    if (!result?.success) {
+      setError(i18n.translate("error"));
+    } else if (error) {
+      setError(undefined);
     }
   };
 
+  const pick = async (type, current, setter) => {
+    const selection = await resourcePicker({
+      type,
+      selectionIds: current.map(({id}) => ({id})),
+      action: "select",
+      multiple: true,
+    });
+    if (selection) {
+      setter(selection.map(item => ({id: item.id, title: item.title || item.id})));
+    }
+  };
+
+  const onPickProducts = () => pick("product", products, setProducts);
+  const onPickCollections = () => pick("collection", collections, setCollections);
+  const removeProduct = id =>
+    setProducts(prev => prev.filter(p => p.id !== id));
+  const removeCollection = id =>
+    setCollections(prev => prev.filter(c => c.id !== id));
+
   async function applyExtensionMetafieldChange() {
+    const eligibilityMode = fields.eligibilityMode;
+    const eligibleTag = String(fields.eligibleTag || "").trim();
+    const consultantTag =
+      String(fields.consultantTag || "").trim() || DEFAULTS.consultantTag;
+    const teamLeaderTag =
+      String(fields.teamLeaderTag || "").trim() || DEFAULTS.teamLeaderTag;
+    const consultantPercent = clampPercent(
+      fields.consultantPercent,
+      DEFAULTS.consultantPercent,
+    );
+    const teamLeaderPercent = clampPercent(
+      fields.teamLeaderPercent,
+      DEFAULTS.teamLeaderPercent,
+    );
+
+    const base = {
+      eligibilityMode,
+      eligibleProductIds:
+        eligibilityMode === "products" ? products.map(p => p.id) : [],
+      eligibleCollectionIds:
+        eligibilityMode === "collections" ? collections.map(c => c.id) : [],
+      eligibleProductTag: eligibilityMode === "tag" ? eligibleTag : "",
+      eligibleProductTags:
+        eligibilityMode === "tag" && eligibleTag ? [eligibleTag] : [],
+      customerGroupTags: [consultantTag, teamLeaderTag],
+    };
+
+    let config;
+    if (shippingOn) {
+      const percent = clampPercent(
+        fields.combinedPercent,
+        DEFAULTS.combinedPercent,
+      );
+      const amount = cleanAmount(fields.combinedAmount, DEFAULTS.combinedAmount);
+      const fixed = fields.combinedType === "fixed_amount";
+      config = {
+        ...base,
+        mode: "combined",
+        combined: {
+          discountType: fixed ? "fixed_amount" : "percentage",
+          percent,
+          amount,
+          freeShipping: true,
+          message: fixed
+            ? `Save ${amount} per item + free shipping`
+            : `Save ${percent}% + free shipping`,
+        },
+      };
+    } else {
+      config = {
+        ...base,
+        mode: "automatic",
+        tiers: cleanTiers(fields.tiers),
+        groupDiscounts: [
+          {
+            tag: consultantTag,
+            percent: consultantPercent,
+            message: `Consultant pricing — ${consultantPercent}% off`,
+          },
+          {
+            tag: teamLeaderTag,
+            percent: teamLeaderPercent,
+            message: `Team Leader pricing — ${teamLeaderPercent}% off`,
+          },
+        ],
+      };
+    }
+
     await applyMetafieldChange({
       type: "updateMetafield",
       namespace: "$app",
       key: "function-configuration",
-      value: JSON.stringify({
-        cartLinePercentage: percentages.product,
-        orderPercentage: percentages.order,
-        deliveryPercentage: percentages.shipping,
-        collectionIds: collections.map(({id}) => id),
-      }),
+      value: JSON.stringify(config),
       valueType: "json",
     });
+    setInitialProducts(products);
     setInitialCollections(collections);
   }
 
   const resetForm = () => {
-    setPercentages(metafieldConfig.percentages);
+    setFields(initial);
+    setProducts(initialProducts);
     setCollections(initialCollections);
-    setAppliesTo(initialCollections.length > 0 ? "collections" : "all");
-  };
-
-  const onSelectedCollections = async () => {
-    const selection = await resourcePicker({
-      type: "collection",
-      selectionIds: collections.map(({id}) => ({id})),
-      action: "select",
-      multiple: true,
-      filter: {
-        archived: true,
-        variants: true,
-      },
-    });
-    setCollections(selection ?? []);
-  };
-
-  const removeCollection = (id) => {
-    setCollections(prev => prev.filter(collection => collection.id !== id));
   };
 
   return {
     applyExtensionMetafieldChange,
-    i18n,
-    initialPercentages: metafieldConfig.percentages,
-    onPercentageValueChange,
-    percentages,
     resetForm,
-    collections,
-    initialCollections,
-    removeCollection,
-    onSelectedCollections,
+    fields,
+    setField,
+    setTier,
+    shippingOn,
+    handleToggleShipping,
+    error,
     loading,
-    appliesTo,
-    onAppliesToChange,
+    products,
+    collections,
+    onPickProducts,
+    onPickCollections,
+    removeProduct,
+    removeCollection,
   };
 }
 
-function parseMetafield(value) {
-  try {
-    const parsed = JSON.parse(value || "{}");
-    return {
-      percentages: {
-        product: Number(parsed.cartLinePercentage ?? 0),
-        order: Number(parsed.orderPercentage ?? 0),
-        shipping: Number(parsed.deliveryPercentage ?? 0),
-      },
-      collectionIds: parsed.collectionIds ?? [],
-    };
-  } catch {
-    return {
-      percentages: {product: 0, order: 0, shipping: 0},
-      collectionIds: [],
-    };
-  }
-}
-
-async function getCollections(
-  collectionGids,
-  adminApiQuery,
-) {
+async function getNodes(ids, adminApiQuery) {
+  if (!ids || ids.length === 0) return [];
   const query = `#graphql
-    query GetCollections($ids: [ID!]!) {
-      collections: nodes(ids: $ids) {
+    query GetNodes($ids: [ID!]!) {
+      nodes(ids: $ids) {
+        ... on Product {
+          id
+          title
+        }
         ... on Collection {
           id
           title
@@ -386,11 +604,6 @@ async function getCollections(
       }
     }
   `;
-  const result = await adminApiQuery(
-    query,
-    {variables: {ids: collectionGids}},
-  );
-  return result?.data?.collections ?? [];
+  const result = await adminApiQuery(query, {variables: {ids}});
+  return (result?.data?.nodes ?? []).filter(Boolean);
 }
-
-

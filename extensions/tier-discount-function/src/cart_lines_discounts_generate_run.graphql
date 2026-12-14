@@ -1,4 +1,8 @@
-query CartLinesInput {
+query CartLinesInput(
+  $eligibleProductTags: [String!] = ["tiered-eligible"]
+  $eligibleCollectionIds: [ID!] = []
+  $customerGroupTags: [String!] = ["consultant", "team-leader"]
+) {
   cart {
     lines {
       id
@@ -14,10 +18,11 @@ query CartLinesInput {
           id
           product {
             id
-            hasTags(tags: ["tiered-eligible"]) {
+            hasTags(tags: $eligibleProductTags) {
               tag
               hasTag
             }
+            inAnyCollection(ids: $eligibleCollectionIds)
             discountMetafield: metafield(namespace: "$app", key: "discount_config") {
               jsonValue
               value
@@ -28,7 +33,7 @@ query CartLinesInput {
     }
     buyerIdentity {
       customer {
-        hasTags(tags: ["consultant", "team-leader"]) {
+        hasTags(tags: $customerGroupTags) {
           tag
           hasTag
         }

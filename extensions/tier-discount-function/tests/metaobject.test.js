@@ -17,7 +17,9 @@ const AUTOMATIC_CONFIG = {
   ],
 };
 
-function line({ id, qty = 1, price = "100.0", eligible = true, metaobject = null }) {
+function line({ id, qty = 1, price = "100.0", eligible = true, metaobject = null, tags = null, inCollection = false }) {
+  const productTags = tags ?? (eligible ? ["tiered-eligible"] : []);
+  const queriedTags = [...new Set(["tiered-eligible", ...productTags])];
   return {
     id,
     quantity: qty,
@@ -27,7 +29,8 @@ function line({ id, qty = 1, price = "100.0", eligible = true, metaobject = null
       id: `gid://shopify/ProductVariant/${id}`,
       product: {
         id: `gid://shopify/Product/${id}`,
-        hasTags: [{ tag: "tiered-eligible", hasTag: eligible }],
+        hasTags: queriedTags.map((tag) => ({ tag, hasTag: productTags.includes(tag) })),
+        inAnyCollection: inCollection,
         discountMetafield: metaobject
           ? {
               jsonValue: {
@@ -45,12 +48,21 @@ function line({ id, qty = 1, price = "100.0", eligible = true, metaobject = null
 }
 
 function input({ lines, config = AUTOMATIC_CONFIG, classes = ["PRODUCT"], customerTags = [] }) {
+  const queriedCustomerTags = [
+    ...new Set([
+      "consultant",
+      "team-leader",
+      ...(config?.customerGroupTags ?? []),
+      ...(config?.groupDiscounts ?? []).map((g) => g.tag),
+      ...customerTags,
+    ]),
+  ];
   return {
     cart: {
       lines,
       buyerIdentity: {
         customer: {
-          hasTags: ["consultant", "team-leader"].map((tag) => ({
+          hasTags: queriedCustomerTags.map((tag) => ({
             tag,
             hasTag: customerTags.includes(tag),
           })),
@@ -106,6 +118,47 @@ describe("cart lines — existing behaviour unchanged", () => {
   test("ineligible product -> no discount", () => {
     const result = cartLinesDiscountsGenerateRun(input({ lines: [line({ id: "1", eligible: false })] }));
     expect(result).toEqual({ operations: [] });
+  });
+
+  test("settings-UI automatic config with custom tiers is honoured", () => {
+    // Exact shape the discount-settings UI writes on save.
+    const uiConfig = {
+      mode: "automatic",
+      eligibleProductIds: [],
+      eligibleProductTag: "tiered-eligible",
+      tiers: [
+        { minQty: 1, percent: 10 },
+        { minQty: 2, percent: 20 },
+        { minQty: 3, percent: 30 },
+      ],
+      groupDiscounts: [
+        { tag: "consultant", percent: 22, message: "Consultant pricing — 22% off" },
+        { tag: "team-leader", percent: 28, message: "Team Leader pricing — 28% off" },
+      ],
+    };
+    const result = cartLinesDiscountsGenerateRun(
+      input({ lines: [line({ id: "1", qty: 3 })], config: uiConfig })
+    );
+    expect(candidates(result)[0].value).toEqual({ percentage: { value: 30 } });
+    expect(candidates(result)[0].message).toBe("Buy 3+, save 30%");
+  });
+
+  test("settings-UI combined config applies to all products when tag is blank", () => {
+    const uiConfig = {
+      mode: "combined",
+      eligibleProductIds: [],
+      eligibleProductTag: "",
+      combined: { percent: 12, freeShipping: true, message: "Save 12% + free shipping" },
+    };
+    const result = cartLinesDiscountsGenerateRun(
+      input({
+        lines: [line({ id: "1", eligible: false })],
+        config: uiConfig,
+        classes: ["PRODUCT", "SHIPPING"],
+      })
+    );
+    expect(candidates(result)[0].value).toEqual({ percentage: { value: 12 } });
+    expect(candidates(result)[0].message).toBe("Save 12% + free shipping");
   });
 });
 
@@ -186,6 +239,169 @@ describe("cart lines — per-product Discount metaobject", () => {
       input({ lines: [line({ id: "1", eligible: false, metaobject: { amount: "30", type: "percentage" } })] })
     );
     expect(candidates(result)[0].value).toEqual({ percentage: { value: 30 } });
+  });
+});
+
+describe("cart lines — merchant-configurable requirement behaviours", () => {
+  test("custom thresholds: below first threshold -> no tier discount", () => {
+    const config = {
+      ...AUTOMATIC_CONFIG,
+      tiers: [
+        { minQty: 2, percent: 10 },
+        { minQty: 4, percent: 30 },
+      ],
+    };
+    const result = cartLinesDiscountsGenerateRun(input({ lines: [line({ id: "1", qty: 1 })], config }));
+    expect(result).toEqual({ operations: [] });
+  });
+
+  test("custom thresholds: highest reached threshold wins", () => {
+    const config = {
+      ...AUTOMATIC_CONFIG,
+      tiers: [
+        { minQty: 2, percent: 10 },
+        { minQty: 4, percent: 30 },
+      ],
+    };
+    const result = cartLinesDiscountsGenerateRun(input({ lines: [line({ id: "1", qty: 4 })], config }));
+    expect(candidates(result)[0].value).toEqual({ percentage: { value: 30 } });
+    expect(candidates(result)[0].message).toBe("Buy 4+, save 30%");
+  });
+
+  test("duplicate thresholds keep the best percent", () => {
+    const config = {
+      ...AUTOMATIC_CONFIG,
+      tiers: [
+        { minQty: 2, percent: 10 },
+        { minQty: 2, percent: 18 },
+      ],
+    };
+    const result = cartLinesDiscountsGenerateRun(input({ lines: [line({ id: "1", qty: 2 })], config }));
+    expect(candidates(result)[0].value).toEqual({ percentage: { value: 18 } });
+  });
+
+  test("eligibility mode products: only selected products qualify", () => {
+    const config = {
+      ...AUTOMATIC_CONFIG,
+      eligibilityMode: "products",
+      eligibleProductIds: ["gid://shopify/Product/1"],
+      eligibleProductTag: "",
+      eligibleProductTags: [],
+    };
+    const result = cartLinesDiscountsGenerateRun(
+      input({ lines: [line({ id: "1", eligible: false }), line({ id: "2", eligible: false })], config })
+    );
+    expect(candidates(result)[0].targets).toEqual([{ cartLine: { id: "1" } }]);
+  });
+
+  test("eligibility mode collections: inAnyCollection decides", () => {
+    const config = {
+      ...AUTOMATIC_CONFIG,
+      eligibilityMode: "collections",
+      eligibleCollectionIds: ["gid://shopify/Collection/9"],
+      eligibleProductTag: "",
+      eligibleProductTags: [],
+    };
+    const result = cartLinesDiscountsGenerateRun(
+      input({
+        lines: [
+          line({ id: "1", eligible: false, inCollection: true }),
+          line({ id: "2", eligible: false, inCollection: false }),
+        ],
+        config,
+      })
+    );
+    expect(candidates(result)[0].targets).toEqual([{ cartLine: { id: "1" } }]);
+  });
+
+  test("eligibility mode tag: custom product tag is honoured", () => {
+    const config = {
+      ...AUTOMATIC_CONFIG,
+      eligibilityMode: "tag",
+      eligibleProductTag: "promo-2026",
+      eligibleProductTags: ["promo-2026"],
+    };
+    const result = cartLinesDiscountsGenerateRun(
+      input({
+        lines: [line({ id: "1", tags: ["promo-2026"] }), line({ id: "2", tags: ["tiered-eligible"] })],
+        config,
+      })
+    );
+    expect(candidates(result)[0].targets).toEqual([{ cartLine: { id: "1" } }]);
+  });
+
+  test("custom group tag: signed-in customer gets exclusive pricing", () => {
+    const config = {
+      ...AUTOMATIC_CONFIG,
+      customerGroupTags: ["vip-consultant", "team-leader"],
+      groupDiscounts: [
+        { tag: "vip-consultant", percent: 22, message: "Consultant pricing — 22% off" },
+        { tag: "team-leader", percent: 25, message: "Team Leader pricing — 25% off" },
+      ],
+    };
+    const result = cartLinesDiscountsGenerateRun(
+      input({ lines: [line({ id: "1" })], config, customerTags: ["vip-consultant"] })
+    );
+    expect(candidates(result)[0].value).toEqual({ percentage: { value: 22 } });
+  });
+
+  test("combined fixed amount applies per item on eligible products only", () => {
+    const config = {
+      mode: "combined",
+      eligibilityMode: "products",
+      eligibleProductIds: ["gid://shopify/Product/1"],
+      eligibleCollectionIds: [],
+      eligibleProductTag: "",
+      eligibleProductTags: [],
+      customerGroupTags: ["consultant", "team-leader"],
+      combined: {
+        discountType: "fixed_amount",
+        percent: 10,
+        amount: 7,
+        freeShipping: true,
+        message: "Save 7 per item + free shipping",
+      },
+    };
+    const result = cartLinesDiscountsGenerateRun(
+      input({
+        lines: [line({ id: "1", qty: 2, eligible: false }), line({ id: "2", eligible: false })],
+        config,
+        classes: ["PRODUCT", "SHIPPING"],
+      })
+    );
+    expect(candidates(result)[0].targets).toEqual([{ cartLine: { id: "1" } }]);
+    expect(candidates(result)[0].value).toEqual({
+      fixedAmount: { amount: 7, appliesToEachItem: true },
+    });
+  });
+
+  test("settings-UI v2 automatic config is honoured end to end", () => {
+    // Exact shape the rebuilt settings card writes on save.
+    const uiConfig = {
+      eligibilityMode: "collections",
+      eligibleProductIds: [],
+      eligibleCollectionIds: ["gid://shopify/Collection/9"],
+      eligibleProductTag: "",
+      eligibleProductTags: [],
+      customerGroupTags: ["consultant", "team-leader"],
+      mode: "automatic",
+      tiers: [
+        { minQty: 1, percent: 12 },
+        { minQty: 3, percent: 24 },
+      ],
+      groupDiscounts: [
+        { tag: "consultant", percent: 21, message: "Consultant pricing — 21% off" },
+        { tag: "team-leader", percent: 26, message: "Team Leader pricing — 26% off" },
+      ],
+    };
+    const result = cartLinesDiscountsGenerateRun(
+      input({
+        lines: [line({ id: "1", qty: 3, eligible: false, inCollection: true })],
+        config: uiConfig,
+        customerTags: ["team-leader"],
+      })
+    );
+    expect(candidates(result)[0].value).toEqual({ percentage: { value: 26 } });
   });
 });
 
