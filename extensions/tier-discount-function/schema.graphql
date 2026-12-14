@@ -5082,13 +5082,6 @@ type Metafield {
   """
   jsonValue: JSON!
 
-  """
-  The referenced resource for reference-type metafields (2026-04+).
-  Added locally because this schema file predates metaobject access in
-  Functions; regenerate the whole file with `shopify app function schema`
-  (requires Shopify login) to replace this patch with the official schema.
-  """
-  reference: MetafieldReference
 
   """
   The [type of data](https://shopify.dev/apps/metafields/types) that the metafield stores in
@@ -5996,4 +5989,3 @@ enum WeightUnit {
   POUNDS
 }
 
-union MetafieldReference = Metaobject

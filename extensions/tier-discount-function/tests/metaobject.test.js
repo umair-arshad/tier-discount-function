@@ -30,12 +30,13 @@ function line({ id, qty = 1, price = "100.0", eligible = true, metaobject = null
         hasTags: [{ tag: "tiered-eligible", hasTag: eligible }],
         discountMetafield: metaobject
           ? {
-              reference: {
-                amount: { value: metaobject.amount ?? null },
-                code: { value: metaobject.code ?? null },
-                minimumAmount: { value: metaobject.minimum_amount ?? null },
-                type: { value: metaobject.type ?? null },
+              jsonValue: {
+                amount: metaobject.amount ?? null,
+                code: metaobject.code ?? null,
+                minimum_amount: metaobject.minimum_amount ?? null,
+                type: metaobject.type ?? null,
               },
+              value: JSON.stringify(metaobject),
             }
           : null,
       },

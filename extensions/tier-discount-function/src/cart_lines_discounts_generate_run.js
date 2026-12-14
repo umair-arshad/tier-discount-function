@@ -5,10 +5,13 @@
 //   2) Code discount       -> mode: "combined"   (product % + free shipping, see delivery file)
 //
 // Rules, in priority order:
-//   - Per-product Discount metaobject ($app:discount, referenced from the
-//     product metafield $app:discount) wins for its own line. It never
-//     stacks with group/tiered on the same line, and its line does not
-//     count toward the tier quantity. Automatic mode only.
+//   - Per-product discount (JSON in the product metafield $app:discount,
+//     e.g. {"amount":30,"type":"percentage","code":"TEST30PCT"}) wins for
+//     its own line. It never stacks with group/tiered on the same line,
+//     and its line does not count toward the tier quantity. Automatic
+//     mode only. (A metaobject_reference cannot be traversed in discount
+//     function input queries — Metafield has no `reference` field — so
+//     the per-product discount lives in a JSON metafield instead.)
 //       type "percentage"   -> amount is % off
 //       type "fixed_amount" -> amount off EACH item
 //       minimum_amount      -> line subtotal (price x qty) must reach it
@@ -106,24 +109,31 @@ function isEligible(line, config) {
   return true;
 }
 
-// Returns a discount candidate for the line's Discount metaobject, or null.
+// Returns a discount candidate for the line's per-product JSON discount
+// metafield ($app:discount), or null.
 function getMetaobjectCandidate(line) {
   try {
-    const ref = line?.merchandise?.product?.discountMetafield?.reference;
-    if (!ref) return null;
+    const mf = line?.merchandise?.product?.discountMetafield;
+    if (!mf) return null;
+    let ref = mf.jsonValue;
+    if (!ref || typeof ref !== "object") {
+      if (typeof mf.value !== "string" || !mf.value) return null;
+      ref = JSON.parse(mf.value);
+    }
+    if (!ref || typeof ref !== "object") return null;
 
-    const type = String(ref.type?.value || "").trim().toLowerCase();
-    const amount = cleanAmount(ref.amount?.value);
+    const type = String(ref.type || "").trim().toLowerCase();
+    const amount = cleanAmount(ref.amount);
     if (amount === null) return null;
 
-    const minimum = Number(ref.minimumAmount?.value);
+    const minimum = Number(ref.minimum_amount ?? ref.minimumAmount);
     if (Number.isFinite(minimum) && minimum > 0) {
       const unitPrice = Number(line?.cost?.amountPerQuantity?.amount);
       const qty = Number(line.quantity) || 0;
       if (!Number.isFinite(unitPrice) || unitPrice * qty < minimum) return null;
     }
 
-    const code = String(ref.code?.value || "").trim();
+    const code = String(ref.code || "").trim();
     const target = { cartLine: { id: line.id } };
 
     if (type === "percentage" || type === "percent" || type === "%") {
