@@ -1,0 +1,61 @@
+# Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
+
+client_id = "4729ed1706b4815ec7c392d56143f31b"
+name = "Tier Discount Function"
+application_url = "https://shopify.dev/apps/default-app-home"
+embedded = true
+
+[build]
+automatically_update_urls_on_dev = true
+
+[webhooks]
+api_version = "2026-10"
+
+[access.admin]
+direct_api_mode = "online"
+embedded_app_direct_api_access = true
+
+[access_scopes]
+# Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
+scopes = "read_products,write_products,read_customers,write_discounts,read_discounts,read_metaobjects,write_metaobjects,read_metaobject_definitions,write_metaobject_definitions"
+
+[auth]
+redirect_urls = [ "https://shopify.dev/apps/default-app-home/api/auth" ]
+
+# App-owned metaobject definition -> type "$app:discount"
+[metaobjects.app.discount]
+name = "Discount"
+display_name_field = "code"
+access.admin = "merchant_read_write"
+access.storefront = "none"
+
+[metaobjects.app.discount.fields.amount]
+name = "Amount"
+type = "number_decimal"
+required = true
+
+[metaobjects.app.discount.fields.code]
+name = "Code"
+type = "single_line_text_field"
+required = true
+
+[metaobjects.app.discount.fields.minimum_amount]
+name = "Minimum Amount"
+type = "number_decimal"
+required = false
+
+[metaobjects.app.discount.fields.type]
+name = "Type"
+type = "single_line_text_field"
+required = true
+
+# Product metafield (namespace $app, key discount) referencing the metaobject
+[product.metafields.app.discount]
+name = "Discount"
+description = "Discount for this product"
+type = "metaobject_reference<$app:discount>"
+access.admin = "merchant_read_write"
+access.storefront = "none"
+
+[sidekick]
+extensions_summary = "Read discount entries stored in the app"

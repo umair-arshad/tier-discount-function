@@ -1,0 +1,36 @@
+{
+    "combined": {
+        "freeShipping": true,
+        "message": "Save 10% + free shipping",
+        "percent": 10
+    },
+    "eligibleProductIds": [],
+    "eligibleProductTag": "tiered-eligible",
+    "groupDiscounts": [
+        {
+            "message": "Consultant pricing — 20% off",
+            "percent": 20,
+            "tag": "consultant"
+        },
+        {
+            "message": "Team Leader pricing — 25% off",
+            "percent": 25,
+            "tag": "team-leader"
+        }
+    ],
+    "mode": "automatic",
+    "tiers": [
+        {
+            "minQty": 1,
+            "percent": 15
+        },
+        {
+            "minQty": 2,
+            "percent": 20
+        },
+        {
+            "minQty": 3,
+            "percent": 25
+        }
+    ]
+}

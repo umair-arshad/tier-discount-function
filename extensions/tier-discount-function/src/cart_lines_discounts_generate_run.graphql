@@ -1,0 +1,36 @@
+query CartLinesInput {
+  cart {
+    lines {
+      id
+      quantity
+      merchandise {
+        __typename
+        ... on ProductVariant {
+          id
+          product {
+            id
+            hasTags(tags: ["tiered-eligible"]) {
+              tag
+              hasTag
+            }
+          }
+        }
+      }
+    }
+    buyerIdentity {
+      customer {
+        hasTags(tags: ["consultant", "team-leader"]) {
+          tag
+          hasTag
+        }
+      }
+    }
+  }
+  discount {
+    discountClasses
+    metafield(namespace: "$app", key: "function-configuration") {
+      jsonValue
+      value
+    }
+  }
+}

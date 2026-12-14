@@ -1,0 +1,25 @@
+api_version = "2026-07"
+
+[[extensions]]
+name = "t:name"
+handle = "tier-discount-function"
+type = "function"
+uid = "0bd1ad05-e9d4-e2ef-75d5-92b3833b806f615168d4"
+description = "t:description"
+
+  [[extensions.targeting]]
+  target = "cart.lines.discounts.generate.run"
+  input_query = "src/cart_lines_discounts_generate_run.graphql"
+  export = "cart-lines-discounts-generate-run"
+
+  [[extensions.targeting]]
+  target = "cart.delivery-options.discounts.generate.run"
+  input_query = "src/cart_delivery_options_discounts_generate_run.graphql"
+  export = "cart-delivery-options-discounts-generate-run"
+
+  [extensions.build]
+  command = ""
+  path = "dist/function.wasm"
+  
+[extensions.ui]
+handle = "discount-settings"

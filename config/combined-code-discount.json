@@ -1,0 +1,12 @@
+{
+    "combined": {
+        "freeShipping": true,
+        "message": "Save 10% + free shipping",
+        "percent": 10
+    },
+    "eligibleProductIds": [],
+    "eligibleProductTag": "",
+    "groupDiscounts": [],
+    "mode": "combined",
+    "tiers": []
+}
